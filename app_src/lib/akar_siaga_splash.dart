@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -16,23 +17,31 @@ class _AkarSiagaSplashState extends State<AkarSiagaSplash>
     with TickerProviderStateMixin {
   late final AnimationController _intro = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2600),
+    duration: const Duration(milliseconds: 2000),
   )..forward();
   late final AnimationController _water = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1800),
   )..repeat();
+  Timer? _fallbackTimer;
 
   @override
   void initState() {
     super.initState();
     _intro.addStatusListener((status) {
-      if (status == AnimationStatus.completed) widget.onFinished?.call();
+      if (status == AnimationStatus.completed) {
+        if (mounted) widget.onFinished?.call();
+      }
+    });
+    // Fallback: pastikan tidak stuck lebih dari 3.5 detik
+    _fallbackTimer = Timer(const Duration(milliseconds: 3500), () {
+      if (mounted) widget.onFinished?.call();
     });
   }
 
   @override
   void dispose() {
+    _fallbackTimer?.cancel();
     _intro.dispose();
     _water.dispose();
     super.dispose();
@@ -146,7 +155,7 @@ class WaterMeterPainter extends CustomPainter {
         ? (1 - progress / .52).clamp(0.0, 1.0)
         : 0.0;
 
-    final dropPaint = Paint()..color = const Color(0xFFACF1B9).withValues(alpha: fade);
+    final dropPaint = Paint()..color = const Color(0xFFACF1B9).withOpacity(fade);
     final dropPath = Path()
       ..moveTo(center.dx, dropY - 9)
       ..cubicTo(center.dx - 3, dropY - 3, center.dx - 7, dropY + 2,
@@ -163,8 +172,8 @@ class WaterMeterPainter extends CustomPainter {
       final ripplePaint = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.8
-        ..color = const Color(0xFFACF1B9).withValues(
-          alpha: (1 - rippleProgress).clamp(0.0, .65),
+        ..color = const Color(0xFFACF1B9).withOpacity(
+          (1 - rippleProgress).clamp(0.0, .65),
         );
       canvas.drawOval(
         Rect.fromCenter(

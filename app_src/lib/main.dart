@@ -47,12 +47,35 @@ class SplashGate extends StatefulWidget {
 
 class _SplashGateState extends State<SplashGate> {
   bool _done = false;
+  Timer? _fallbackTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    // Fallback: jika splash tidak selesai dalam 4 detik, lanjutkan
+    _fallbackTimer = Timer(const Duration(milliseconds: 4000), () {
+      if (mounted && !_done) setState(() => _done = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _fallbackTimer?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => AnimatedSwitcher(
         duration: const Duration(milliseconds: 400),
         child: _done
             ? Shell(widget.s, key: const ValueKey('shell'))
-            : AkarSiagaSplash(key: const ValueKey('splash'), onFinished: () => setState(() => _done = true)),
+            : AkarSiagaSplash(
+                key: const ValueKey('splash'),
+                onFinished: () {
+                  _fallbackTimer?.cancel();
+                  if (mounted) setState(() => _done = true);
+                },
+              ),
       );
 }
 

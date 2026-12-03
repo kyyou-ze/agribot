@@ -20,6 +20,7 @@ import sys
 
 PACKAGE = "id.akarsiaga.akar_siaga"
 GMS_VERSION = "4.4.2"
+MIN_SDK = 28  # Android 9 (Pie)
 
 
 def die(msg):
@@ -94,14 +95,23 @@ def patch_app_gradle(root, firebase):
         g = g.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true", 1)
         g += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
 
-    if firebase:
-        # minSdk minimal 23 (syarat Firebase), tanpa menurunkan nilai bawaan Flutter bila sudah lebih tinggi
-        if kts:
-            g, n = re.subn(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = maxOf(flutter.minSdkVersion, 23)", g, count=1)
-        else:
-            g, n = re.subn(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion Math.max(flutter.minSdkVersion, 23)", g, count=1)
+    # Target Android 9 (API 28) minimum
+    if kts:
+        g, n = re.subn(r"minSdk\s*=\s*flutter\.minSdkVersion", f"minSdk = {MIN_SDK}", g, count=1)
         if n == 0:
-            print("PERINGATAN: baris minSdk tidak dikenali; pastikan minSdk >= 23 untuk Firebase.")
+            g, n = re.subn(r"minSdk\s*=\s*\d+", f"minSdk = {MIN_SDK}", g, count=1)
+        if n == 0:
+            print("PERINGATAN: baris minSdk tidak dikenali; pastikan minSdk >= 28.")
+        g, _ = re.subn(r"targetSdk\s*=\s*flutter\.targetSdkVersion", "targetSdk = 34", g, count=1)
+    else:
+        g, n = re.subn(r"minSdkVersion\s+flutter\.minSdkVersion", f"minSdkVersion {MIN_SDK}", g, count=1)
+        if n == 0:
+            g, n = re.subn(r"minSdkVersion\s+\d+", f"minSdkVersion {MIN_SDK}", g, count=1)
+        if n == 0:
+            print("PERINGATAN: baris minSdk tidak dikenali; pastikan minSdk >= 28.")
+        g, _ = re.subn(r"targetSdkVersion\s+flutter\.targetSdkVersion", "targetSdkVersion 34", g, count=1)
+
+    if firebase:
         # plugin google-services di blok plugins { } aplikasi
         pat = r'(\n[ \t]*)id\(\s*"com\.android\.application"\s*\)' if kts else r'(\n[ \t]*)id\s+"com\.android\.application"'
         add = 'id("com.google.gms.google-services")' if kts else 'id "com.google.gms.google-services"'
