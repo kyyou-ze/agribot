@@ -15,6 +15,11 @@ dependencies:
   flutter_local_notifications: ^17.2.4
   flutter_svg: ^2.0.10+1
 
+# 2.5.x memakai JNI + R8 dan terbukti membuat release build berhenti di splash
+# (SharedPreferences.getInstance gagal). 2.4.28 memakai method channel lama yang aman.
+dependency_overrides:
+  shared_preferences_android: ">=2.4.28 <2.5.0"
+
 flutter:
   uses-material-design: true
   assets:

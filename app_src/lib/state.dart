@@ -95,6 +95,10 @@ class AppState extends ChangeNotifier {
   StreamSubscription<String>? _ls;
   Timer? _retry, _hist, _notifT;
   bool connected = false, busy = false, online = true;
+  bool booting = true;
+  String? bootError;
+  String bootStage = 'Menyiapkan...';
+  bool _bootStarted = false;
   bool _got = false, _want = false, _cancelWait = false;
   int _retries = 0, _nid = 1, _lastSample = 0, _lastDry = 0;
   String status = 'Belum terhubung', _lastClip = '', _realId = '';
@@ -134,6 +138,35 @@ class AppState extends ChangeNotifier {
   bool get usingSim => simEnabled && devId.isNotEmpty && devId == simId;
   String get serverHost => Uri.tryParse(normUrl(serverUrl))?.host ?? serverUrl;
 
+  void _stage(String s) {
+    bootStage = s;
+    notifyListeners();
+  }
+
+  /// Inisialisasi yang tidak menghalangi tampilan Flutter. Error ditampilkan di layar.
+  Future<void> boot() async {
+    if (_bootStarted) return;
+    _bootStarted = true;
+    try {
+      _stage('Membaca pengaturan...');
+      await init();
+      booting = false;
+      _stage('Siap');
+      notifyListeners();
+      // Semua langkah di bawah berjalan setelah UI tampil, jadi tidak bisa
+      // membuat layar putih/macet lagi.
+      unawaited(_initNotifications());
+      _initPush();
+      loadSim();
+      if (hasPaired) unawaited(connect());
+    } catch (e, st) {
+      bootError = e.toString();
+      debugPrint('BOOT ERROR: $e\n$st');
+      booting = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> init() async {
     _p = await SharedPreferences.getInstance();
     mode = ConnMode.values[(_p.getInt('mode') ?? 0) % 3];
@@ -163,14 +196,23 @@ class AppState extends ChangeNotifier {
         events.add(Ev(e[0], e[1], e[2]));
       }
     } catch (_) {}
-    await _np.initialize(const InitializationSettings(android: AndroidInitializationSettings('ic_stat_akar')));
-    Permission.notification.request();
-    await _np
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(const AndroidNotificationChannel('akarsiaga_push', 'Notifikasi Akar Siaga (push)',
-            importance: Importance.high));
-    _initPush();
-    loadSim();
+  }
+
+  /// Notifikasi/izin tidak boleh menggagalkan startup, jadi dijalankan terpisah.
+  Future<void> _initNotifications() async {
+    try {
+      _stage('Menyiapkan notifikasi...');
+      await _np.initialize(const InitializationSettings(android: AndroidInitializationSettings('ic_stat_akar')));
+      unawaited(Permission.notification.request().catchError((_) => PermissionStatus.denied));
+      await _np
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.createNotificationChannel(const AndroidNotificationChannel('akarsiaga_push', 'Notifikasi Akar Siaga (push)',
+              importance: Importance.high));
+      _stage('Siap');
+    } catch (e, st) {
+      debugPrint('INIT NOTIFIKASI GAGAL: $e\n$st');
+      _stage('Siap (notifikasi nonaktif)');
+    }
   }
 
   // =================== koneksi otomatis ===================

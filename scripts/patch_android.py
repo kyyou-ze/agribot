@@ -7,6 +7,7 @@ Selalu:
   - pasang branding (ikon adaptive, ikon notifikasi, splash Android 12) dari branding/android/res
   - izin INTERNET & POST_NOTIFICATIONS, izinkan HTTP lokal (alat), nama aplikasi "Akar Siaga"
   - core library desugaring (dibutuhkan flutter_local_notifications)
+  - minSdk 28 (Android 9) dan ProGuard keep rules untuk shared_preferences/JNI
 Dengan --firebase (hanya bila google-services.json tersedia):
   - validasi google-services.json (JSON sah + package id.akarsiaga.akarsiaga)
   - minSdk minimal 23, plugin com.google.gms.google-services
@@ -121,6 +122,25 @@ def patch_app_gradle(root, firebase):
     write(p, g)
 
 
+PROGUARD_RULES = """
+# shared_preferences_android 2.5.0/2.5.1 memakai JNI + R8. Tanpa rules ini
+# SharedPreferences.getInstance() gagal di release build dan app berhenti di splash.
+-keep class kotlin.Unit { *; }
+-keep class kotlin.Result { *; }
+-keep class kotlin.Result$Failure { *; }
+-keep class kotlin.coroutines.Continuation { *; }
+-keep class kotlin.coroutines.intrinsics.CoroutineSingletons { *; }
+-keep class kotlin.coroutines.intrinsics.IntrinsicsKt { *; }
+"""
+
+
+def patch_proguard(root):
+    p = os.path.join(root, "android/app/proguard-rules.pro")
+    existing = read(p) if os.path.exists(p) else ""
+    if "kotlin.coroutines.Continuation" not in existing:
+        write(p, existing.rstrip() + "\n" + PROGUARD_RULES)
+
+
 def patch_settings_gradle(root):
     p = first_existing(os.path.join(root, "android/settings.gradle.kts"), os.path.join(root, "android/settings.gradle"))
     if not p:
@@ -162,6 +182,7 @@ def main():
         validate_google_services(root)
     patch_manifest(root)
     install_branding(root)
+    patch_proguard(root)
     patch_app_gradle(root, firebase)
     if firebase:
         patch_settings_gradle(root)
