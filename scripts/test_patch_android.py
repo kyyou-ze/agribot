@@ -6,7 +6,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "patch_android.py")
 PKG = re.search(r'PACKAGE = "([^"]+)"', open(SCRIPT).read()).group(1)
 
-MANIFEST = '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <application\n        android:label="x"\n        android:name="${applicationName}">\n    </application>\n</manifest>\n'
+MANIFEST = '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <application\n        android:label="x"\n        android:name="${applicationName}"\n        android:icon="@mipmap/ic_launcher">\n    </application>\n</manifest>\n'
 APP = {"kts": 'plugins {\n    id("com.android.application")\n    id("kotlin-android")\n}\nandroid {\n    compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_11\n    }\n    defaultConfig {\n        minSdk = flutter.minSdkVersion\n    }\n}\n',
        "grv": 'plugins {\n    id "com.android.application"\n    id "kotlin-android"\n}\nandroid {\n    compileOptions {\n        sourceCompatibility JavaVersion.VERSION_1_8\n    }\n    defaultConfig {\n        minSdkVersion flutter.minSdkVersion\n    }\n}\n'}
 SET = {"kts": 'plugins {\n    id("com.android.application") version "8.7.3" apply false\n}\n',
@@ -39,12 +39,18 @@ for kind in ("kts", "grv"):
     check("exit 0", r.returncode == 0, r.stderr)
     check("izin, cleartext, label 'Akar Siaga'", "permission.INTERNET" in m and "POST_NOTIFICATIONS" in m and 'usesCleartextTraffic="true"' in m and 'label="Akar Siaga"' in m)
     check("desugaring aktif", "desugar_jdk_libs:2.1.4" in a)
+    res = f"{d}/android/app/src/main/res"
+    check("branding terpasang: ikon adaptive, vector, PNG, splash Android 12, ikon notifikasi",
+          all(os.path.exists(f"{res}/{x}") for x in ("mipmap-anydpi-v26/ic_launcher.xml", "drawable/ic_launcher_foreground.xml",
+              "drawable/ic_stat_akar.xml", "mipmap-xxxhdpi/ic_launcher.png", "values-v31/styles.xml", "values-night-v31/styles.xml", "drawable/launch_background.xml")))
+    check("roundIcon terpasang & tanpa meta-data Firebase (build non-Firebase)", 'android:roundIcon="@mipmap/ic_launcher_round"' in m and "firebase" not in m)
     check("gradle Firebase tidak disentuh", "google-services" not in a + s and "flutter.minSdkVersion" in a and "maxOf" not in a and "Math.max" not in a)
     print(f"== {kind}: dengan Firebase ==")
     d = build(kind, gs(PKG)); r = run(d, "--firebase"); m, a, s = read(d, kind)
     check("exit 0", r.returncode == 0, r.stderr)
     check("minSdk >= 23 tanpa menurunkan bawaan Flutter", ("maxOf(flutter.minSdkVersion, 23)" if kind == "kts" else "Math.max(flutter.minSdkVersion, 23)") in a)
     check("plugin google-services di app & settings", "com.google.gms.google-services" in a and 'version "4.4.2" apply false' in s)
+    check("meta-data Firebase: ikon & warna notifikasi", "default_notification_icon" in m and "@drawable/ic_stat_akar" in m and "default_notification_color" in m and "@color/akar_green" in m)
     check("urutan plugin app: setelah com.android.application", a.index("com.android.application") < a.index("google-services") < a.index("kotlin-android"))
 
 print("== harus GAGAL dengan pesan jelas ==")

@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'ai_page.dart';
+import 'akar_siaga_splash.dart';
 import 'home.dart';
 import 'pages.dart';
 import 'settings.dart';
@@ -9,6 +12,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final s = AppState();
   await s.init();
+  if (s.hasPaired) s.connect(); // mulai tersambung selama splash berjalan
   runApp(AkarSiagaApp(s));
 }
 
@@ -27,9 +31,28 @@ class AkarSiagaApp extends StatelessWidget {
             theme: buildTheme(p, Brightness.light),
             darkTheme: buildTheme(p, Brightness.dark),
             themeMode: const [ThemeMode.system, ThemeMode.light, ThemeMode.dark][s.themeIdx % 3],
-            home: Shell(s),
+            home: SplashGate(s),
           );
         },
+      );
+}
+
+/// Splash animasi dulu, lalu aplikasi.
+class SplashGate extends StatefulWidget {
+  final AppState s;
+  const SplashGate(this.s, {super.key});
+  @override
+  State<SplashGate> createState() => _SplashGateState();
+}
+
+class _SplashGateState extends State<SplashGate> {
+  bool _done = false;
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+        duration: const Duration(milliseconds: 400),
+        child: _done
+            ? Shell(widget.s, key: const ValueKey('shell'))
+            : AkarSiagaSplash(key: const ValueKey('splash'), onFinished: () => setState(() => _done = true)),
       );
 }
 
@@ -42,21 +65,23 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int _i = 0;
+  StreamSubscription<String>? _toast;
   AppState get s => widget.s;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _clip();
-      if (s.hasPaired) s.connect(); // otomatis tersambung saat aplikasi dibuka
+    _toast = s.toasts.listen((m) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _clip());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _toast?.cancel();
     super.dispose();
   }
 
@@ -91,25 +116,42 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: s,
-        builder: (context, _) => Scaffold(
-          body: SafeArea(
-            child: IndexedStack(index: _i, children: [
-              HomePage(s, () => setState(() => _i = 3)),
-              SchedulePage(s),
-              HistoryPage(s),
-              SettingsPage(s),
-            ]),
-          ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _i,
-            onDestinationSelected: (v) => setState(() => _i = v),
-            destinations: const [
-              NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Beranda'),
-              NavigationDestination(icon: Icon(Icons.schedule_outlined), selectedIcon: Icon(Icons.schedule), label: 'Jadwal'),
-              NavigationDestination(icon: Icon(Icons.show_chart), selectedIcon: Icon(Icons.show_chart), label: 'Riwayat'),
-              NavigationDestination(icon: Icon(Icons.tune_outlined), selectedIcon: Icon(Icons.tune), label: 'Setelan'),
-            ],
-          ),
-        ),
+        builder: (context, _) {
+          final cs = Theme.of(context).colorScheme;
+          if (s.pendingPrompt != null && _i != 2) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) setState(() => _i = 2);
+            });
+          }
+          return Scaffold(
+            body: SafeArea(
+              child: IndexedStack(index: _i, children: [
+                HomePage(s, () => setState(() => _i = 4), () => setState(() => _i = 2)),
+                SchedulePage(s),
+                AiView(s),
+                HistoryPage(s, (p) {
+                  s.askAi(p);
+                  setState(() => _i = 2);
+                }),
+                SettingsPage(s),
+              ]),
+            ),
+            bottomNavigationBar: NavigationBar(
+              selectedIndex: _i,
+              onDestinationSelected: (v) => setState(() => _i = v),
+              destinations: [
+                const NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Beranda'),
+                const NavigationDestination(icon: Icon(Icons.schedule_outlined), selectedIcon: Icon(Icons.schedule), label: 'Jadwal'),
+                NavigationDestination(
+                  icon: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: cs.primaryContainer, shape: BoxShape.circle), child: Icon(Icons.auto_awesome, color: cs.onPrimaryContainer)),
+                  selectedIcon: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: cs.primary, shape: BoxShape.circle), child: Icon(Icons.auto_awesome, color: cs.onPrimary)),
+                  label: 'AI',
+                ),
+                const NavigationDestination(icon: Icon(Icons.show_chart), selectedIcon: Icon(Icons.show_chart), label: 'Riwayat'),
+                const NavigationDestination(icon: Icon(Icons.tune_outlined), selectedIcon: Icon(Icons.tune), label: 'Setelan'),
+              ],
+            ),
+          );
+        },
       );
 }

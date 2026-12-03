@@ -23,7 +23,8 @@ const validStatus = line => {
 
 function onStatus(id, d, line) {
   const p = line.split(',');
-  const cur = { soil: +p[0], temp: +p[2], hum: +p[3], water: p[4] === '1', pump: p[5] === '1', auto: p[6] === 'A', min: +p[7] };
+  const cur = { soil: +p[0], temp: +p[2], hum: +p[3], water: p[4] === '1', pump: p[5] === '1', auto: p[6] === 'A', min: +p[7],
+    flags: p.length > 15 ? (+p[15] || 0) : 0, tank: p.length > 18 ? +p[18] : -1 };
   const r = (rt[id] ||= {});
   const old = r.prev;
   r.prev = cur;
@@ -35,6 +36,10 @@ function onStatus(id, d, line) {
   if (old) {
     if (old.water && !cur.water) alert(id, 'w', 'Tangki air habis', 'Isi tangki agar penyiraman bisa berjalan.', 2);
     if (!old.water && cur.water) ev(id, 'Tangki terisi kembali', 0);
+    if (!(old.flags & 1) && (cur.flags & 1)) alert(id, 'd', 'Sensor tanah bermasalah', 'Sensor kelembaban tidak terbaca. Cek kabel dan sambungan sensor.', 2);
+    if ((old.flags & 1) && !(cur.flags & 1)) ev(id, 'Sensor tanah normal kembali', 0);
+    if (!(old.flags & 2) && (cur.flags & 2)) ev(id, 'Sensor suhu/udara (DHT) bermasalah', 2);
+    if (old.tank >= 20 && cur.tank >= 0 && cur.tank < 20) alert(id, 'w', 'Air tangki hampir habis', `Perkiraan sisa ${cur.tank}%. Siapkan isi ulang.`, 2);
     if (!old.pump && cur.pump) { ev(id, cur.auto ? 'Penyiraman dimulai (otomatis)' : 'Penyiraman dimulai (manual)', 1); r.base = old.soil; }
     if (old.pump && !cur.pump) {
       alert(id, 'p', 'Penyiraman selesai', `Kelembaban tanah ${cur.soil}%.`, 1);

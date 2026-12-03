@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
-import 'ai_page.dart';
 import 'setup_page.dart';
 import 'state.dart';
 import 'widgets.dart';
+
+String _fmtMin(int m) => m >= 1440 ? '${m ~/ 1440} hari ${(m % 1440) ~/ 60} jam' : (m >= 60 ? '${m ~/ 60} jam ${m % 60} mnt' : '$m mnt');
 
 void openSetup(BuildContext c, AppState s) => Navigator.push(c, MaterialPageRoute(builder: (_) => SetupPage(s)));
 
 class HomePage extends StatelessWidget {
   final AppState s;
-  final VoidCallback toSettings;
-  const HomePage(this.s, this.toSettings, {super.key});
+  final VoidCallback toSettings, toAi;
+  const HomePage(this.s, this.toSettings, this.toAi, {super.key});
 
   @override
   Widget build(BuildContext c) {
@@ -97,6 +98,15 @@ class HomePage extends StatelessWidget {
             Icon(Icons.cloud_off, color: cs.error),
             const SizedBox(width: 12),
             Expanded(child: Text('Alat offline - terakhir terlihat ${s.offAge} dtk lalu. Data di bawah adalah data terakhir.')),
+          ]),
+        ),
+      if (s.connected && (s.flags & 1) != 0)
+        Panel(
+          color: cs.errorContainer,
+          child: Row(children: [
+            Icon(Icons.sensors_off, color: cs.error),
+            const SizedBox(width: 12),
+            const Expanded(child: Text('Sensor tanah tidak terbaca. Cek kabelnya. Siram otomatis dihentikan demi keamanan.')),
           ]),
         ),
       if (s.connected && !s.water)
@@ -225,10 +235,41 @@ class HomePage extends StatelessWidget {
         ]),
       ),
 
+      // ---------- aksi cepat ----------
+      Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Siram sejumlah', style: tt.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final ml in const [50, 100, 200, 300])
+              ActionChip(label: Text('$ml ml'), onPressed: s.connected && s.water ? () => s.dose(ml) : null),
+          ]),
+          const Divider(height: 28),
+          Row(children: [
+            Expanded(child: Text(s.pauseMin > 0 ? 'Siram otomatis ditunda - sisa ${_fmtMin(s.pauseMin)}' : 'Tunda siram otomatis', style: tt.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+            if (s.pauseMin > 0) TextButton(onPressed: s.connected ? () => s.pause(0) : null, child: const Text('Lanjutkan')),
+          ]),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final e in const {'1 jam': 60, '6 jam': 360, '1 hari': 1440}.entries)
+              ActionChip(label: Text(e.key), onPressed: s.connected ? () => s.pause(e.value) : null),
+          ]),
+          if (s.tankPct >= 0) ...[
+            const Divider(height: 28),
+            Row(children: [
+              Expanded(child: Text('Sisa air tangki ≈ ${s.tankPct}% (${(s.cfgInt('tankml', 0) / 1000).toStringAsFixed(1)} L)', style: tt.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+              TextButton(onPressed: s.connected ? s.refillTank : null, child: const Text('Diisi penuh')),
+            ]),
+            const SizedBox(height: 6),
+            LinearProgressIndicator(value: s.tankPct / 100, minHeight: 10, borderRadius: BorderRadius.circular(8)),
+          ],
+        ]),
+      ),
+
       // ---------- asisten AI ----------
       Panel(
         color: cs.tertiaryContainer.withValues(alpha: .55),
-        onTap: () => openAi(c, s),
+        onTap: toAi,
         child: Row(children: [
           Container(
             width: 46,

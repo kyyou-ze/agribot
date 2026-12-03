@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'ai_page.dart';
 import 'state.dart';
 import 'widgets.dart';
 
@@ -129,7 +128,8 @@ class SchedulePage extends StatelessWidget {
 // ======================= RIWAYAT =======================
 class HistoryPage extends StatefulWidget {
   final AppState s;
-  const HistoryPage(this.s, {super.key});
+  final void Function(String) onAsk;
+  const HistoryPage(this.s, this.onAsk, {super.key});
   @override
   State<HistoryPage> createState() => _HistoryPageState();
 }
@@ -202,7 +202,15 @@ class _HistoryPageState extends State<HistoryPage> {
       ),
       Row(children: [
         Expanded(child: heading(c, 'Kejadian')),
-        TextButton.icon(onPressed: s.clearHistory, icon: const Icon(Icons.delete_outline), label: const Text('Hapus')),
+        IconButton(
+          tooltip: 'Salin data CSV',
+          icon: const Icon(Icons.copy_all_outlined),
+          onPressed: () async {
+            final m = await s.copyCsv();
+            if (c.mounted) ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
+          },
+        ),
+        IconButton(tooltip: 'Hapus riwayat', icon: const Icon(Icons.delete_outline), onPressed: s.clearHistory),
       ]),
       if (s.events.isEmpty) const Panel(child: Text('Belum ada kejadian.')),
       for (final e in s.events.take(50))
@@ -210,7 +218,7 @@ class _HistoryPageState extends State<HistoryPage> {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           margin: const EdgeInsets.only(bottom: 8),
           onTap: e.kind == 2
-              ? () => openAi(c, s, prompt: 'Jelaskan kemungkinan penyebab dan langkah cek untuk peringatan ini: "${e.text}".')
+              ? () => widget.onAsk('Jelaskan kemungkinan penyebab dan langkah cek untuk peringatan ini: "${e.text}".')
               : null,
           child: Row(children: [
             Icon(

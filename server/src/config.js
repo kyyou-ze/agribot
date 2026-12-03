@@ -19,9 +19,12 @@ module.exports = {
   FCM_API_BASE: env('FCM_API_BASE', 'https://fcm.googleapis.com').replace(/\/+$/, ''),
   // AI (Google AI Studio / Gemini)
   GEMINI_API_KEY: env('GEMINI_API_KEY'),
-  GEMINI_MODEL: env('GEMINI_MODEL', 'gemini-flash-latest'),
+  GEMINI_MODEL: env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+  GEMINI_TEMPERATURE: env('GEMINI_TEMPERATURE'), // kosong = pakai bawaan model (disarankan untuk Gemini 3)
   GEMINI_BASE: env('GEMINI_BASE', 'https://generativelanguage.googleapis.com').replace(/\/+$/, ''),
   AI_DAILY_LIMIT: +env('AI_DAILY_LIMIT', '30') || 30,
+  TZ_OFFSET_H: +env('TZ_OFFSET_H', '7'),            // zona waktu untuk ringkasan harian (WIB = 7)
+  SCHED_TICK_MS: +env('SCHED_TICK_MS', '60000') || 60000,
   // kemudahan setup: URL publik server -> dipakai membuat "kode sambung" otomatis untuk aplikasi
   PUBLIC_URL: env('PUBLIC_URL').replace(/\/+$/, ''),
   // mode uji: alat virtual (simulator) saat alat asli belum jadi

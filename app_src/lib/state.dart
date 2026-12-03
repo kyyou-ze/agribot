@@ -67,6 +67,13 @@ class DevInfo {
   DevInfo(this.id, this.name, this.online, this.sim);
 }
 
+/// Nilai yang baru diubah pengguna: data lama dari alat diabaikan sampai alat mengikuti (atau waktu habis).
+class _Hold {
+  final String v;
+  final int until;
+  _Hold(this.v, this.until);
+}
+
 int _i(String s, int d) => int.tryParse(s.trim()) ?? d;
 int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
@@ -95,6 +102,16 @@ class AppState extends ChangeNotifier {
 
   // ---- data alat ----
   int soil = 0, raw = 0, hum = 0, minSoil = 55, run = 5, wait = 60, remain = 0, effMin = 55, offAge = 0, cloudState = 0;
+  int flags = 0, rssi = 0, pauseMin = 0, tankPct = -1, dailyHour = -1; // bendera error, sinyal, sisa jeda (menit), sisa tangki (%)
+  int _pf = 0, _pt = -1;
+  bool _devPump = false; // keadaan pompa menurut alat (pump = tampilan, boleh mendahului saat tombol ditekan)
+  String? pendingPrompt;
+  final _holds = <String, _Hold>{};
+  final _toastCtl = StreamController<String>.broadcast();
+  Stream<String> get toasts => _toastCtl.stream;
+  void toast(String m) {
+    if (!_toastCtl.isClosed) _toastCtl.add(m);
+  }
   double temp = -99;
   bool water = true, pump = false, auto = true, timeOk = false;
   String devNet = ''; // 'A' = alat masih di mode pemasangan, 'S' = sudah di WiFi rumah
@@ -137,6 +154,7 @@ class AppState extends ChangeNotifier {
     nConn = _p.getBool('nC') ?? true;
     nDry = _p.getBool('nD') ?? true;
     pushOn = _p.getBool('pushOn') ?? true;
+    dailyHour = _p.getInt('daily') ?? -1;
     try {
       for (final e in jsonDecode(_p.getString('hist') ?? '[]') as List) {
         samples.add(Sample(e[0], e[1], (e[2] as num).toDouble(), e[3]));
@@ -145,7 +163,7 @@ class AppState extends ChangeNotifier {
         events.add(Ev(e[0], e[1], e[2]));
       }
     } catch (_) {}
-    await _np.initialize(const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+    await _np.initialize(const InitializationSettings(android: AndroidInitializationSettings('ic_stat_akar')));
     Permission.notification.request();
     await _np
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
@@ -274,10 +292,40 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> send(String c) async {
-    try {
-      await _link?.send(c);
-    } catch (_) {}
+  void _hold(String k, String v, {int secs = 12}) =>
+      _holds[k] = _Hold(v, DateTime.now().millisecondsSinceEpoch + secs * 1000);
+
+  /// Selama pengguna baru mengubah sesuatu, nilai LAMA dari alat diabaikan sampai alat mengikuti
+  /// (atau waktu habis). Tanpa ini tampilan "mental balik" karena data alat tiba terlambat.
+  bool _blocked(String k, String incoming) {
+    final h = _holds[k];
+    if (h == null) return false;
+    if (h.v == incoming || DateTime.now().millisecondsSinceEpoch > h.until) {
+      _holds.remove(k);
+      return false;
+    }
+    return true;
+  }
+
+  /// Kirim perintah. Mencoba ulang sekali; bila tetap gagal pengguna diberi tahu (tidak diam-diam hilang).
+  Future<bool> send(String c, {String? undo}) async {
+    final l = _link;
+    if (l == null) {
+      if (undo != null) _holds.remove(undo);
+      toast('Belum terhubung ke alat.');
+      return false;
+    }
+    for (var i = 0; i < 2; i++) {
+      try {
+        await l.send(c);
+        return true;
+      } catch (_) {
+        if (i == 0) await Future.delayed(const Duration(milliseconds: 600));
+      }
+    }
+    if (undo != null) _holds.remove(undo);
+    toast('Perintah gagal terkirim. Periksa koneksi lalu coba lagi.');
+    return false;
   }
 
   Future<void> _loadCloud() async {
@@ -359,13 +407,18 @@ class AppState extends ChangeNotifier {
 
   // =================== kode sambung & alat ===================
   /// Kode sambung "AKS1.<base64>" berisi URL + kunci server. Dibuat server (lihat log server).
-  String? applyPairCode(String code) {
-    code = code.trim();
-    if (!code.startsWith('AKS1.')) return 'Kode tidak dikenali. Salin ulang baris "Kode sambung" dari log server.';
+  static final _codeRe = RegExp(r'AKS1\.[A-Za-z0-9_\-]+={0,2}');
+
+  /// Ambil kode sambung dari teks apa pun (baris log lengkap, dengan jam/ikon/ANSI/penjelasan di sekitarnya).
+  String? extractCode(String text) => _codeRe.firstMatch(text)?.group(0);
+
+  String? applyPairCode(String text) {
+    final code = extractCode(text);
+    if (code == null) return 'Kode tidak ditemukan di teks yang ditempel. Salin baris "Kode sambung" dari log server.';
     try {
       final j = jsonDecode(utf8.decode(base64Url.decode(base64.normalize(code.substring(5))))) as Map<String, dynamic>;
       final u = (j['u'] ?? '').toString(), k = (j['k'] ?? '').toString();
-      if (u.isEmpty || k.isEmpty) return 'Kode tidak lengkap.';
+      if (u.isEmpty || k.isEmpty) return 'Kode tidak lengkap. Pastikan PUBLIC_URL dan API_KEY terisi di server.';
       serverUrl = u;
       apiKey = k;
       _p.setString('srv', u);
@@ -373,18 +426,18 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       loadSim();
       return null;
-    } catch (_) {
-      return 'Kode rusak. Salin ulang dari log server.';
+    } catch (e) {
+      return 'Kode terpotong atau rusak (${e.runtimeType}). Salin ulang seluruh kode dari log server.';
     }
   }
 
   /// Kode baru di clipboard (sekali saja per kode) - untuk dialog "pakai kode ini?".
   Future<String?> clipboardCode() async {
     try {
-      final t = ((await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '').trim();
-      if (t.startsWith('AKS1.') && t != _lastClip) {
-        _lastClip = t;
-        return t;
+      final c = extractCode(((await Clipboard.getData(Clipboard.kTextPlain))?.text ?? ''));
+      if (c != null && c != _lastClip) {
+        _lastClip = c;
+        return c;
       }
     } catch (_) {}
     return null;
@@ -394,14 +447,17 @@ class AppState extends ChangeNotifier {
   Future<String> pasteCode() async {
     String t = '';
     try {
-      t = ((await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '').trim();
+      t = ((await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '');
     } catch (_) {}
-    if (!t.startsWith('AKS1.')) return 'Clipboard tidak berisi kode sambung. Salin dulu dari log server.';
+    if (extractCode(t) == null) return 'Clipboard tidak berisi kode sambung. Salin dulu baris "Kode sambung" dari log server.';
     final err = applyPairCode(t);
     if (err != null) return err;
     final pick = await autoSelectDevice();
     return pick ?? 'Server terhubung. Alat dipilih otomatis ($devId).';
   }
+
+  CloudApi? serverApi() => _srv();
+  CloudApi? deviceApi() => _api();
 
   CloudApi? _srv() => serverReady ? CloudApi(normUrl(serverUrl), apiKey) : null;
   CloudApi? _api() => (serverReady && devId.isNotEmpty) ? CloudApi(normUrl(serverUrl), apiKey) : null;
@@ -510,7 +566,10 @@ class AppState extends ChangeNotifier {
   void _parseCfg(String body) {
     for (final kv in body.split(';')) {
       final i = kv.indexOf('=');
-      if (i > 0) cfg[kv.substring(0, i)] = kv.substring(i + 1);
+      if (i <= 0) continue;
+      final k = kv.substring(0, i), v = kv.substring(i + 1);
+      if (_blocked('c.$k', v)) continue;
+      cfg[k] = v;
     }
     final id = cfg['id'] ?? '';
     if (id.isNotEmpty && id != devId && !usingSim) {
@@ -525,6 +584,7 @@ class AppState extends ChangeNotifier {
       final p = l.substring(2).split(',');
       final i = p.length == 6 ? _i(p[0], -1) : -1;
       if (i >= 0 && i < 4) {
+        if (_blocked('s.$i', p.sublist(1).join(','))) return;
         sched[i] = Sched(p[1] == '1', _i(p[2], 6), _i(p[3], 0), _i(p[4], 5), _i(p[5], 127));
         notifyListeners();
       }
@@ -544,17 +604,20 @@ class AppState extends ChangeNotifier {
     }
     final p = l.split(',');
     if (p.length < 10) return;
-    final ow = water, op = pump;
+    final ow = water, op = _devPump;
     soil = _i(p[0], soil);
     raw = _i(p[1], raw);
     temp = double.tryParse(p[2]) ?? temp;
     hum = _i(p[3], hum);
     water = p[4] == '1';
-    pump = p[5] == '1';
-    auto = p[6] == 'A';
-    minSoil = _i(p[7], minSoil);
-    run = _i(p[8], run);
-    wait = _i(p[9], wait);
+    _devPump = p[5] == '1';
+    if (!_blocked('pump', p[5])) pump = _devPump;
+    if (!_blocked('auto', p[6])) auto = p[6] == 'A';
+    if (!_blocked('tune', '${p[7]},${p[8]},${p[9]}')) {
+      minSoil = _i(p[7], minSoil);
+      run = _i(p[8], run);
+      wait = _i(p[9], wait);
+    }
     if (p.length >= 13) {
       devNet = p[10];
       timeOk = p[11] == '1';
@@ -563,6 +626,12 @@ class AppState extends ChangeNotifier {
     if (p.length >= 15) {
       effMin = _i(p[13], minSoil);
       cloudState = _i(p[14], 0);
+    }
+    if (p.length >= 19) {
+      flags = _i(p[15], 0);
+      rssi = _i(p[16], 0);
+      if (!_blocked('pz', p[17])) pauseMin = _i(p[17], 0);
+      if (!_blocked('tank', p[18])) tankPct = _i(p[18], -1);
     }
     _track(ow, op);
     _got = true;
@@ -581,12 +650,25 @@ class AppState extends ChangeNotifier {
         _notify('Tangki air habis', 'Isi tangki agar penyiraman bisa berjalan.', nWater);
       }
       if (!ow && water) _ev('Tangki terisi kembali', 0);
-      if (!op && pump) _ev(auto ? 'Penyiraman dimulai (otomatis)' : 'Penyiraman dimulai (manual)', 1);
-      if (op && !pump) {
+      if (!op && _devPump) _ev(auto ? 'Penyiraman dimulai (otomatis)' : 'Penyiraman dimulai (manual)', 1);
+      if (op && !_devPump) {
         _ev('Penyiraman selesai', 1);
         _notify('Penyiraman selesai', 'Kelembaban tanah sekarang $soil%.', nPump);
       }
     }
+    if (_got) {
+      if ((_pf & 1) == 0 && (flags & 1) != 0) {
+        _ev('Sensor tanah bermasalah', 2);
+        _notify('Sensor tanah bermasalah', 'Sensor kelembaban tidak terbaca. Cek kabel dan sambungannya.', nDry);
+      }
+      if ((_pf & 1) != 0 && (flags & 1) == 0) _ev('Sensor tanah normal kembali', 0);
+      if (_pt >= 20 && tankPct >= 0 && tankPct < 20) {
+        _ev('Air tangki hampir habis', 2);
+        _notify('Air tangki hampir habis', 'Perkiraan sisa $tankPct%. Siapkan isi ulang.', nWater);
+      }
+    }
+    _pf = flags;
+    _pt = tankPct;
     final now = _now();
     if (!auto && !pump && soil < minSoil - 10 && now - _lastDry > 3600) {
       _lastDry = now;
@@ -622,18 +704,60 @@ class AppState extends ChangeNotifier {
   }
 
   // =================== aksi ===================
-  Future<void> setAuto(bool a) => send(a ? 'M:A' : 'M:M');
-  Future<void> togglePump() => send(pump ? 'P:0' : 'P:1');
-  Future<void> tune(int m, int r, int w) => send('T:$m,$r,$w');
+  Future<void> setAuto(bool a) async {
+    auto = a;
+    _hold('auto', a ? 'A' : 'M');
+    notifyListeners();
+    await send(a ? 'M:A' : 'M:M', undo: 'auto');
+  }
+
+  Future<void> togglePump() async {
+    pump = !pump;
+    _hold('pump', pump ? '1' : '0', secs: 4);
+    notifyListeners();
+    await send(pump ? 'P:1' : 'P:0', undo: 'pump');
+  }
+
+  Future<void> tune(int m, int r, int w) async {
+    minSoil = m;
+    run = r;
+    wait = w;
+    _hold('tune', '$m,$r,$w');
+    notifyListeners();
+    await send('T:$m,$r,$w', undo: 'tune');
+  }
+
+  /// Tunda siram otomatis [minutes] menit (0 = lanjutkan). Siram manual tetap boleh.
+  Future<void> pause(int minutes) async {
+    pauseMin = minutes < 0 ? 0 : minutes;
+    _hold('pz', '$pauseMin');
+    notifyListeners();
+    await send('PZ:$pauseMin', undo: 'pz');
+  }
+
+  /// Siram sejumlah ml (dihitung dari debit pompa).
+  Future<void> dose(int ml) async {
+    if (await send('D:$ml')) toast('Menyiram $ml ml...');
+  }
+
+  Future<void> refillTank() async {
+    if (tankPct >= 0) {
+      tankPct = 100;
+      _hold('tank', '100');
+      notifyListeners();
+    }
+    await send('K:R', undo: 'tank');
+  }
   Future<void> calibrate(bool dry) => send(dry ? 'K:D' : 'K:W');
   Future<void> restartDevice() => send('R:1');
   Future<void> resetDevice() => send('R:F');
 
   /// Ubah satu pengaturan alat (tampilan langsung berubah, alat menyimpan permanen).
-  Future<void> setCfg(String k, String v) {
+  Future<void> setCfg(String k, String v) async {
     cfg[k] = v;
+    _hold('c.$k', v);
     notifyListeners();
-    return send('C:$k=$v');
+    await send('C:$k=$v', undo: 'c.$k');
   }
 
   Future<void> applyPreset(Preset p) {
@@ -643,10 +767,12 @@ class AppState extends ChangeNotifier {
     return tune(p.min, p.run, p.wait);
   }
 
-  Future<void> pushSched(int i) {
+  Future<void> pushSched(int i) async {
     final s = sched[i];
+    final v = '${s.en ? 1 : 0},${s.h},${s.m},${s.dur},${s.days}';
+    _hold('s.$i', v);
     notifyListeners();
-    return send('S:$i,${s.en ? 1 : 0},${s.h},${s.m},${s.dur},${s.days}');
+    await send('S:$i,$v', undo: 's.$i');
   }
 
   void setTheme(int i) {
@@ -676,6 +802,14 @@ class AppState extends ChangeNotifier {
     _notifT = Timer(const Duration(milliseconds: 900), () => saveServerNotify());
   }
 
+  void setDaily(int h) {
+    dailyHour = h;
+    _p.setInt('daily', h);
+    notifyListeners();
+    _notifT?.cancel();
+    _notifT = Timer(const Duration(milliseconds: 900), () => saveServerNotify());
+  }
+
   Future<void> loadServerNotify() async {
     final a = _api();
     if (a == null) return;
@@ -687,6 +821,7 @@ class AppState extends ChangeNotifier {
       nPump = j['p'] != false;
       nDry = j['d'] != false;
       nConn = j['o'] != false;
+      dailyHour = j['daily'] is num ? (j['daily'] as num).toInt() : -1;
       notifyListeners();
     } catch (_) {}
   }
@@ -696,7 +831,7 @@ class AppState extends ChangeNotifier {
     if (a == null) return 'Isi URL server, kunci API, dan ID alat dulu.';
     try {
       await a.post('/api/app/notify', {'id': devId},
-          jsonEncode({'ntfy': ntfy.trim(), 'tg': tg.trim(), 'w': nWater, 'p': nPump, 'd': nDry, 'o': nConn}));
+          jsonEncode({'ntfy': ntfy.trim(), 'tg': tg.trim(), 'w': nWater, 'p': nPump, 'd': nDry, 'o': nConn, 'daily': dailyHour}));
       _p.setString('ntfy', ntfy.trim());
       _p.setString('tg', tg.trim());
       return 'Tersimpan di server.';
@@ -705,16 +840,19 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<String> testServerNotify() async {
+  /// Tes kirim notifikasi. [delay] > 0: server mengirim N detik lagi, jadi sempat menutup aplikasi dulu.
+  Future<String> testServerNotify({int delay = 0}) async {
     final a = _api();
-    if (a == null) return 'Hubungkan ke server dulu (Setelan > Koneksi).';
+    if (a == null) return 'Hubungkan ke server dulu (Setelan > Server).';
     try {
-      final r = await a.post('/api/app/test', {'id': devId}, '');
-      return r.startsWith('0/')
-          ? 'Belum ada tujuan push yang aktif. Aktifkan Firebase, atau isi ntfy/Telegram di Pengaturan lanjutan.'
-          : 'Tes terkirim ($r berhasil).';
+      final r = jsonDecode(await a.post('/api/app/test', {'id': devId, if (delay > 0) 'delay': '$delay'}, '')) as Map<String, dynamic>;
+      if (r['scheduled'] == true) return 'Terjadwal! TUTUP aplikasi sekarang (geser dari daftar aplikasi terbaru). Notifikasi dikirim dalam $delay detik.';
+      final total = (r['total'] as num?)?.toInt() ?? 0, sent = (r['sent'] as num?)?.toInt() ?? 0;
+      if (total == 0) return 'Belum ada tujuan push aktif. Daftarkan HP ini (Firebase) atau isi ntfy/Telegram di Pengaturan lanjutan.';
+      final bad = ((r['results'] as List?) ?? []).where((x) => x['ok'] != true).map((x) => '${x['ch']}: ${x['detail']}').join('; ');
+      return sent == total ? 'Tes terkirim ($sent/$total).' : 'Terkirim $sent dari $total. Gagal: $bad';
     } catch (e) {
-      return 'Gagal: $e';
+      return 'Gagal: ${e is ApiError ? e.message : e}';
     }
   }
 
@@ -736,11 +874,14 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     }
     if (!pushAvailable) return 'Build ini belum memakai Firebase.';
+    for (var i = 0; i < 16 && fcmToken == null; i++) {
+      await Future.delayed(const Duration(milliseconds: 500)); // token kadang baru siap beberapa detik setelah aplikasi dibuka
+    }
     final t = fcmToken, a = _api();
     if (t == null) return 'Token Firebase belum tersedia (cek izin notifikasi dan konfigurasi Firebase).';
     if (a == null) return 'Hubungkan ke server dulu.';
     try {
-      await a.post('/api/app/push', {'id': devId}, jsonEncode({'token': t, 'enabled': pushOn}));
+      await a.post('/api/app/push', {'id': devId}, jsonEncode({'token': t, 'enabled': pushOn, 'pid': pushProjectId() ?? ''}));
       return pushOn ? 'HP ini terdaftar untuk push.' : 'Push untuk HP ini dimatikan.';
     } catch (e) {
       return 'Gagal mendaftar push: $e';
@@ -785,6 +926,8 @@ class AppState extends ChangeNotifier {
         'udara_persen': hum,
         'tangki_ada_air': water,
         'pompa_menyala': pump,
+        'tangki_perkiraan_persen': tankPct < 0 ? null : tankPct,
+        'ditunda_menit': pauseMin,
         'mode': auto ? 'otomatis' : 'manual',
       },
       'pengaturan': {
@@ -808,6 +951,33 @@ class AppState extends ChangeNotifier {
       'air_total_liter': double.parse((cfgInt('tot', 0) * cfgInt('flow', 30) / 1000).toStringAsFixed(1)),
       'kejadian_terakhir': [for (final e in events.take(8)) '${fmt(e.t)} ${e.text}'],
     };
+  }
+
+  /// Minta tab AI membuka percakapan dengan pertanyaan ini (dipakai Riwayat > ketuk peringatan).
+  void askAi(String prompt) {
+    pendingPrompt = prompt;
+    notifyListeners();
+  }
+
+  String? takePrompt() {
+    final p = pendingPrompt;
+    pendingPrompt = null;
+    return p;
+  }
+
+  String csvExport() {
+    final b = StringBuffer('waktu,tanah_persen,suhu_c,udara_persen\n');
+    for (final x in samples) {
+      final d = DateTime.fromMillisecondsSinceEpoch(x.t * 1000);
+      b.writeln('${d.toIso8601String()},${x.soil},${x.temp < -50 ? '' : x.temp.toStringAsFixed(1)},${x.hum}');
+    }
+    return b.toString();
+  }
+
+  Future<String> copyCsv() async {
+    if (samples.isEmpty) return 'Belum ada data untuk disalin.';
+    await Clipboard.setData(ClipboardData(text: csvExport()));
+    return '${samples.length} baris data disalin. Tempel ke Excel/Sheets.';
   }
 
   void clearHistory() {

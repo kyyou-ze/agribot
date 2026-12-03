@@ -72,6 +72,7 @@ const listen = handler => new Promise(res => {
   const env = {
     ...process.env, API_KEY: KEY, SERVER_PORT: String(PORT), DATA_FILE: path.join(tmp, 'data.json'),
     FIREBASE_SA_FILE: path.join(tmp, 'sa.json'), FCM_TOKEN_URL: `http://127.0.0.1:${O.port}/token`, FCM_API_BASE: `http://127.0.0.1:${F.port}`,
+    TZ_OFFSET_H: '0', SCHED_TICK_MS: '300',
     GEMINI_API_KEY: 'gem-key', GEMINI_BASE: `http://127.0.0.1:${G.port}`, GEMINI_MODEL: 'model-uji', AI_DAILY_LIMIT: '5',
   };
   const proc = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env });
@@ -111,10 +112,57 @@ const listen = handler => new Promise(res => {
   ok(fcm.filter(x => x.token === 'tok-alive-12345').length === 2, 'push kedua sampai ke token hidup');
   ok(fcm.filter(x => x.token === 'tok-dead-00001').length === 1, 'token UNREGISTERED otomatis dihapus (tidak dicoba lagi)');
   const t = await call('POST', `/api/app/test?id=${ID}`);
-  ok(t.text === '1/1', `tes notifikasi: ${t.text} (hanya token hidup tersisa)`);
+  ok(t.json.sent === 1 && t.json.total === 1, `tes notifikasi: ${t.json.sent}/${t.json.total} (hanya token hidup tersisa)`);
   await call('POST', `/api/app/push?id=${ID}`, { body: JSON.stringify({ token: 'tok-alive-12345', enabled: false }) });
   const t2 = await call('POST', `/api/app/test?id=${ID}`);
-  ok(t2.text === '0/0', 'cabut token: tidak ada tujuan push lagi');
+  ok(t2.json.total === 0, 'cabut token: tidak ada tujuan push lagi');
+
+  console.log('== diagnosa push ==');
+  const reg = (id, token, pid) => call('POST', `/api/app/push?id=${id}`, { body: JSON.stringify({ token, pid }) });
+  await reg(ID, 'tok-alive-12345', 'test-proj'); await reg(ID, 'tok-lain-0000001', 'proyek-lain');
+  let ps = (await call('GET', `/api/app/push/status?id=${ID}`)).json;
+  ok(ps.fcm === true && ps.pid === 'test-proj' && ps.tokens === 2 && ps.mismatch === 1, 'status push: Firebase server aktif, 2 token, 1 token dari proyek Firebase LAIN terdeteksi');
+  const tr = await call('POST', `/api/app/test?id=${ID}`);
+  ok(tr.json.total === 2 && tr.json.sent === 2 && tr.json.results.every(r => r.ch === 'fcm'), 'tes kirim melaporkan hasil per token');
+  await reg(ID, 'tok-dead-00001', 'test-proj');
+  const td = await call('POST', `/api/app/test?id=${ID}`);
+  const badr = td.json.results.find(r => !r.ok);
+  ok(badr && /404/.test(badr.detail) && /UNREGISTERED/.test(badr.detail), `kegagalan FCM dilaporkan lengkap: "${badr && badr.detail}"`);
+  ps = (await call('GET', `/api/app/push/status?id=${ID}`)).json;
+  ok(ps.tokens === 2 && ps.last && ps.last.total === 3 && ps.last.results.some(r => !r.ok), 'token mati dibuang otomatis; hasil kirim terakhir tersimpan untuk diagnosa');
+  const before = fcm.length;
+  const dly = await call('POST', `/api/app/test?id=${ID}&delay=1`);
+  ok(dly.json.scheduled === true && dly.json.delay === 1, 'tes tertunda dijadwalkan (agar aplikasi sempat ditutup)');
+  await sleep(300); ok(fcm.length === before, 'belum terkirim sebelum waktunya');
+  await sleep(1500); ok(fcm.length > before, 'terkirim setelah jeda');
+
+  console.log('== ringkasan harian ==');
+  const hr = new Date().getUTCHours(); // TZ_OFFSET_H=0
+  const SUM = 'Ringkasan harian Akar Siaga';
+  const nb = fcm.filter(x => x.title === SUM).length;
+  await call('POST', `/api/app/notify?id=${ID}`, { body: JSON.stringify({ ntfy: '', tg: '', w: true, p: true, d: true, o: true, daily: hr }) });
+  ok((await call('GET', `/api/app/notify?id=${ID}`)).json.daily === hr, 'jam ringkasan harian tersimpan');
+  await sleep(1300);
+  const na = fcm.filter(x => x.title === SUM).length;
+  ok(na > nb, 'ringkasan harian terkirim pada jam yang dipilih');
+  await sleep(900);
+  ok(fcm.filter(x => x.title === SUM).length === na, 'tidak terkirim dua kali pada hari yang sama');
+
+  console.log('== peringatan sensor & tangki hampir habis ==');
+  const FID = 'AkarSiaga-FLAG';
+  const L = (flags, tank) => `40,2100,28.5,70,1,0,A,55,5,60,S,1,0,55,1,${flags},-60,0,${tank}`;
+  await reg(FID, 'tok-flag-000001', 'test-proj');
+  await sync(FID, L(0, 50)); await sync(FID, L(1, 50)); await sleep(500);
+  ok(fcm.some(x => x.token === 'tok-flag-000001' && x.title === 'Sensor tanah bermasalah'), 'bendera sensor tanah (bit0) -> push "Sensor tanah bermasalah"');
+  await sync(FID, L(0, 15)); await sleep(500);
+  ok(fcm.some(x => x.token === 'tok-flag-000001' && x.title === 'Air tangki hampir habis'), 'tangki turun di bawah 20% -> push "Air tangki hampir habis" (sebelum float switch)');
+  ok((await call('GET', `/api/app/history?id=${FID}&hours=1`)).json.e.some(e => e[1] === 'Sensor tanah normal kembali'), 'sensor pulih tercatat sebagai kejadian');
+  const nTank = fcm.filter(x => x.title === 'Air tangki hampir habis').length;
+  await sync(FID, L(0, 14)); await sync(FID, L(0, 13)); await sleep(400);
+  ok(fcm.filter(x => x.title === 'Air tangki hampir habis').length === nTank, 'peringatan tangki tidak diulang tiap sinkron (hanya saat melewati ambang)');
+  ok((await sync('AkarSiaga-OLD', ST(1))).status === 200, 'status format lama (15 kolom) tetap diterima (firmware lama kompatibel)');
+  const dm = require('child_process').spawnSync(process.execPath, ['-e', "console.log(require('./src/config').GEMINI_MODEL)"], { cwd: path.join(__dirname, '..'), env: { PATH: process.env.PATH } });
+  ok(dm.stdout.toString().trim() === 'gemini-3.5-flash-lite', 'model Gemini bawaan = gemini-3.5-flash-lite');
 
   console.log('== AI: chat ==');
   ok((await call('GET', '/api/ai/status')).json.enabled === true, 'status AI aktif');
@@ -123,6 +171,7 @@ const listen = handler => new Promise(res => {
   });
   ok(c1.status === 200 && c1.json.reply === 'Jawaban **uji**.' && c1.json.left === 4, 'chat berhasil, sisa kuota 4');
   ok(gem.last.url === '/v1beta/models/model-uji:generateContent' && gem.last.key === 'gem-key', 'path model & header x-goog-api-key benar');
+  ok(gem.last.body.generationConfig.temperature === undefined && gem.last.body.generationConfig.maxOutputTokens === 2048, 'suhu (temperature) tidak dikirim: memakai bawaan model (disarankan untuk Gemini 3)');
   ok(gem.last.body.contents.length === 1 && gem.last.body.contents[0].role === 'user', 'pesan "model" di awal dibuang');
   ok(gem.last.body.systemInstruction.parts[0].text.includes('DATA ALAT') && gem.last.body.systemInstruction.parts[0].text.includes('Cabai'), 'konteks alat masuk ke system prompt');
   ok((await call('POST', `/api/app/ai/chat?id=${ID}`, { body: JSON.stringify({ messages: [] }) })).status === 400, 'pesan kosong ditolak (400)');
@@ -185,7 +234,7 @@ const listen = handler => new Promise(res => {
   ok((await C3('GET', '/api/sim/status')).json.enabled === true, 'status simulator = aktif');
   ok(await until(async () => (await C3('GET', '/api/app/devices')).json.find(d => d.id === DEMO && d.sim && d.name === 'Akar Siaga (uji)')), 'alat virtual muncul di daftar alat (sim=true, bernama)');
   const first = await st3();
-  ok(first && first[0].startsWith('O:1,') && first[1].split(',').length === 15 && first.filter(l => l.startsWith('S:')).length === 4 && first.some(l => l.startsWith('C:id=' + DEMO)), 'state: online, 15 kolom status, 4 jadwal, baris C dengan ID');
+  ok(first && first[0].startsWith('O:1,') && first[1].split(',').length === 19 && first.filter(l => l.startsWith('S:')).length === 4 && first.some(l => l.startsWith('C:id=' + DEMO)), 'state: online, 19 kolom status, 4 jadwal, baris C dengan ID');
   await C3('POST', `/api/app/push?id=${DEMO}`, { body: JSON.stringify({ token: 'tok-sim-0000001' }) });
 
   await cmd('M:M'); await cmd('P:1');
@@ -206,6 +255,28 @@ const listen = handler => new Promise(res => {
   ok(await until(() => fcm.some(x => x.token === 'tok-sim-0000001' && x.title === 'Tangki air habis')), 'push "Tangki air habis" terkirim');
   await scen('refill');
   ok(await until(async () => (await events()).includes('Tangki terisi kembali')), 'skenario refill -> kejadian "Tangki terisi kembali"');
+
+  // fitur baru firmware, ditiru simulator
+  await cmd('PZ:1'); await scen('dry'); await sleep(1300);
+  ok((Number(await field(15)) & 16) === 16 && Number(await field(17)) >= 1, 'PZ:1 (tunda siram) -> bendera ditunda & sisa menit di status');
+  ok((await field(5)) === '0', 'saat ditunda: tanah kering TIDAK memicu siram otomatis');
+  await cmd('PZ:0');
+  ok(await until(async () => (await field(5)) === '1'), 'PZ:0 (lanjut) -> siram otomatis jalan lagi');
+  await cmd('M:M'); await cmd('P:0');
+  await until(async () => (await field(5)) === '0');
+  await cmd('D:60');
+  ok(await until(async () => (await field(5)) === '1'), 'D:60 (siram 60 ml) -> pompa menyala');
+  ok(await until(async () => (await field(5)) === '0'), 'siram per-ml berhenti sendiri (60 ml / 50 ml/dtk = 1,2 dtk)');
+  const used = Number(await cfgOf('tankml'));
+  ok(used < Number(await cfgOf('tankcap')), `estimasi tangki berkurang setelah dipakai (sisa ${used} ml)`);
+  await cmd('K:R');
+  ok(await until(async () => (await cfgOf('tankml')) === (await cfgOf('tankcap'))) && (await field(18)) === '100', 'K:R (tangki diisi penuh) -> sisa kembali 100%');
+  await scen('sensor_error');
+  ok(await until(async () => (Number(await field(15)) & 1) === 1), 'skenario sensor_error -> bendera sensor tanah di status');
+  ok(await until(() => fcm.some(x => x.token === 'tok-sim-0000001' && x.title === 'Sensor tanah bermasalah')), 'push "Sensor tanah bermasalah" terkirim dari alat virtual');
+  await scen('sensor_ok');
+  ok(await until(async () => (await events()).includes('Sensor tanah normal kembali')), 'sensor_ok -> "Sensor tanah normal kembali"');
+  await cmd('M:A'); await cmd('C:flow=30');
 
   await scen('ineffective');
   ok(await until(async () => (await events()).includes('Penyiraman kurang efektif'), 14000), 'skenario ineffective -> terdeteksi "Penyiraman kurang efektif"');

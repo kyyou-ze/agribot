@@ -4,6 +4,7 @@ const cfg = require('./config');
 const { db, now, dev, save } = require('./store');
 const { validStatus, ingest } = require('./device');
 const { pushTo } = require('./push');
+const fcm = require('./fcm');
 const ai = require('./ai');
 const sim = require('./simulator');
 
@@ -65,7 +66,7 @@ module.exports = async function handle(req, res) {
 
   if (u.pathname === '/api/app/cmd' && post) {
     const d = db[id], cmd = body.trim();
-    if (!d || !/^[A-Z]:/.test(cmd) || cmd.length > 160) return send(400, 'bad');
+    if (!d || !/^[A-Z]{1,2}:/.test(cmd) || cmd.length > 160) return send(400, 'bad');
     d.q.push(cmd);
     if (d.q.length > 30) d.q.shift();
     return send(200, 'OK');
@@ -85,6 +86,7 @@ module.exports = async function handle(req, res) {
     dev(id).notify = {
       ntfy: String(j.ntfy || '').trim().slice(0, 64), tg: String(j.tg || '').trim().slice(0, 32),
       w: !!j.w, p: !!j.p, d: !!j.d, o: !!j.o,
+      daily: Number.isInteger(+j.daily) && +j.daily >= 0 && +j.daily <= 23 ? +j.daily : -1,
     };
     save();
     return send(200, 'OK');
@@ -95,13 +97,34 @@ module.exports = async function handle(req, res) {
     if (!t || !TOKEN_RE.test(t)) return send(400, 'bad token');
     const d = dev(id);
     d.tokens = d.tokens.filter(x => x !== t);
-    if (j.enabled !== false) { d.tokens.push(t); if (d.tokens.length > 5) d.tokens.shift(); }
+    delete d.pids[t];
+    if (j.enabled !== false) {
+      d.tokens.push(t);
+      if (j.pid) d.pids[t] = String(j.pid).slice(0, 60);
+      if (d.tokens.length > 5) delete d.pids[d.tokens.shift()];
+    }
     save();
     return send(200, 'OK');
   }
 
+  if (u.pathname === '/api/app/push/status') { // diagnosa push: apa yang aktif & hasil kirim terakhir
+    const d = dev(id), pid = fcm.projectId();
+    return json(200, {
+      fcm: fcm.enabled(), pid, tokens: d.tokens.length,
+      mismatch: d.tokens.filter(t => d.pids[t] && pid && d.pids[t] !== pid).length, // token dari proyek Firebase lain
+      ntfy: !!d.notify.ntfy, telegram: !!(d.notify.tg && cfg.TG_BOT_TOKEN), last: d.lastPush || null,
+    });
+  }
+
   if (u.pathname === '/api/app/test' && post) {
-    return send(200, await pushTo(dev(id), 'Tes notifikasi Akar Siaga', 'Jika pesan ini masuk, notifikasi server sudah aktif.'));
+    // ?delay=N: kirim N detik lagi (sempat menutup aplikasi dulu) - cara terbaik menguji push saat aplikasi tertutup
+    const d = dev(id), delay = Math.min(30, Math.max(0, +u.searchParams.get('delay') || 0));
+    const title = 'Tes notifikasi Akar Siaga', msg = 'Jika pesan ini masuk, notifikasi server sudah aktif.';
+    if (delay > 0) {
+      setTimeout(() => pushTo(d, title, msg).catch(() => {}), delay * 1000);
+      return json(200, { scheduled: true, delay });
+    }
+    return json(200, await pushTo(d, title, msg));
   }
 
   // ---- AI ----

@@ -55,8 +55,15 @@ async function send(token, title, body) {
     });
     if (r.ok) return { ok: true };
     const t = await r.text();
-    return { ok: false, dead: r.status === 404 || t.includes('UNREGISTERED') };
-  } catch { return { ok: false }; }
+    let detail = `HTTP ${r.status}`;
+    try {
+      const e = JSON.parse(t).error;
+      detail = `HTTP ${r.status} ${(e.details && e.details[0] && e.details[0].errorCode) || e.status || ''} ${e.message || ''}`.trim().slice(0, 200);
+    } catch {}
+    return { ok: false, dead: r.status === 404 || t.includes('UNREGISTERED'), detail };
+  } catch (e) { return { ok: false, detail: String((e && e.message) || e).slice(0, 120) }; }
 }
 
-module.exports = { enabled, send };
+const projectId = () => (loadSa() ? loadSa().project_id : '');
+
+module.exports = { enabled, send, projectId };

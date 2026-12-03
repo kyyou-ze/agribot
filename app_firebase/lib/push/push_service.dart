@@ -17,3 +17,12 @@ Future<String?> initPush(void Function(String token) onToken) async {
     return null;
   }
 }
+
+/// ID proyek Firebase yang dipakai aplikasi ini (dibandingkan dengan proyek service account di server).
+String? pushProjectId() {
+  try {
+    return Firebase.app().options.projectId;
+  } catch (_) {
+    return null;
+  }
+}

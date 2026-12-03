@@ -60,7 +60,10 @@ async function gemini(system, contents, extra = {}) {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents,
-        generationConfig: { temperature: 0.4, maxOutputTokens: 2048, ...extra },
+        generationConfig: {
+          ...(cfg.GEMINI_TEMPERATURE !== '' && Number.isFinite(+cfg.GEMINI_TEMPERATURE) ? { temperature: +cfg.GEMINI_TEMPERATURE } : {}),
+          maxOutputTokens: 2048, ...extra,
+        },
       }),
       signal: AbortSignal.timeout(30000),
     });

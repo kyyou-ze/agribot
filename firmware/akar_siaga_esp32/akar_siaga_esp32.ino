@@ -21,6 +21,7 @@
 #define PIN_LED    2
 #define PIN_BTN    13   // push button ke GND
 #define MAX_PUMP_MS 60000UL
+#define FW_VER "5.1"
 
 enum { NET_AP = 1, NET_STA = 2 };
 struct Sched { uint8_t en, h, m, dur, days; };   // days: bit0=Minggu ... bit6=Sabtu
@@ -43,6 +44,10 @@ int minSoil = 55, runSec = 5, waitSec = 60, rawDry = 3000, rawWet = 1300;
 int manRun = 30, maxDay = 0, skipAbove = 85, flowMl = 30, buzzOn = 1, qs = 22, qe = 6;
 int fpol = 0, hT = 0, hB = 10, dhtType = 11, cloudOn = 0;
 unsigned long totSec = 0;
+int nw1 = 0, nw2 = 0, tankCap = 0;               // jam larangan siram otomatis; kapasitas tangki (ml, 0 = tidak dipakai)
+unsigned long tankBase = 0, pauseUntil = 0;      // totSec saat tangki terakhir diisi; batas waktu jeda siram (millis)
+int dhtFail = 0;                                 // jumlah gagal baca DHT beruntun
+unsigned long lastWifiTry = 0;
 int dayCount = 0; long dayKey = -1;
 volatile int cloudState = 0;                      // 0 mati, 1 tersambung, 2 gagal
 
@@ -67,6 +72,31 @@ void beepRaw(int n, int ms) {
 }
 void alarmBeep(int n, int ms) { if (!quiet()) beepRaw(n, ms); }
 
+// ---------- Fitur tambahan ----------
+bool inNoWater() {                               // jam larangan siram otomatis (mis. tengah hari terik)
+  if (nw1 == nw2 || !timeOk()) return false;
+  time_t t = time(nullptr) + tzOff; struct tm tm; gmtime_r(&t, &tm);
+  int h = tm.tm_hour;
+  return nw1 < nw2 ? (h >= nw1 && h < nw2) : (h >= nw1 || h < nw2);
+}
+bool paused() { return pauseUntil != 0 && (long)(pauseUntil - millis()) > 0; }   // "tunda siram"
+bool autoAllowed() { return !paused() && !inNoWater(); }
+long tankMl() {                                  // perkiraan sisa air (ml) = kapasitas - pemakaian sejak diisi; -1 bila tidak dipakai
+  if (tankCap <= 0) return -1;
+  long used = (long)(totSec - tankBase) * flowMl;
+  return max(0L, (long)tankCap - used);
+}
+int errFlags() {                                 // bit0 sensor tanah, bit1 DHT, bit2 tangki habis, bit3 cloud gagal, bit4 sedang ditunda
+  int f = 0;
+  if (!sensorOk) f |= 1;
+  if (dhtFail >= 5) f |= 2;
+  if (!waterOk()) f |= 4;
+  if (cloudOn && cloudState == 2) f |= 8;
+  if (paused()) f |= 16;
+  return f;
+}
+int rssiNow() { return (activeNet == NET_STA && WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0; }
+
 int effMin() {                                     // "smart panas": batas siram naik saat suhu tinggi
   int m = minSoil;
   if (hT > 0 && temp > -50 && temp >= hT) m += hB;
@@ -80,6 +110,7 @@ void saveCfg() {
   prefs.putInt("flow", flowMl); prefs.putInt("buzz", buzzOn); prefs.putInt("qs", qs); prefs.putInt("qe", qe);
   prefs.putInt("fpol", fpol); prefs.putInt("hT", hT); prefs.putInt("hB", hB); prefs.putInt("dht", dhtType);
   prefs.putInt("cloud", cloudOn);
+  prefs.putInt("nw1", nw1); prefs.putInt("nw2", nw2); prefs.putInt("tankcap", tankCap);
 }
 
 void loadCfg() {
@@ -90,6 +121,7 @@ void loadCfg() {
   flowMl = prefs.getInt("flow", 30); buzzOn = prefs.getInt("buzz", 1); qs = prefs.getInt("qs", 22); qe = prefs.getInt("qe", 6);
   fpol = prefs.getInt("fpol", 0); hT = prefs.getInt("hT", 0); hB = prefs.getInt("hB", 10);
   dhtType = prefs.getInt("dht", 11); cloudOn = prefs.getInt("cloud", 0); totSec = prefs.getULong("tot", 0);
+  nw1 = prefs.getInt("nw1", 0); nw2 = prefs.getInt("nw2", 0); tankCap = prefs.getInt("tankcap", 0); tankBase = prefs.getULong("tbase", 0);
   netMode = prefs.getInt("net", NET_AP); if (netMode != NET_STA) netMode = NET_AP;
   staSsid = prefs.getString("ssid", ""); staPass = prefs.getString("pass", "");
   devName = prefs.getString("name", "Akar Siaga"); apPass = prefs.getString("apw", "akarsiaga123");
@@ -123,20 +155,24 @@ String schedLine(int i) {
   return String(b);
 }
 String statusLine() {
-  char b[112];
+  char b[144];
   unsigned long el = millis() - pumpStart;
   unsigned long rem = (pumpOn && pumpLimit > el) ? (pumpLimit - el) / 1000 : 0;
-  snprintf(b, sizeof(b), "%d,%d,%.1f,%d,%d,%d,%c,%d,%d,%d,%c,%d,%lu,%d,%d",
+  int pz = paused() ? (int)((pauseUntil - millis() + 59999UL) / 60000UL) : 0;   // dibulatkan ke atas
+  long tm = tankMl();
+  int tp = (tankCap > 0 && tm >= 0) ? (int)(tm * 100 / tankCap) : -1;
+  snprintf(b, sizeof(b), "%d,%d,%.1f,%d,%d,%d,%c,%d,%d,%d,%c,%d,%lu,%d,%d,%d,%d,%d,%d",
            soilPct, rawSoil, temp, hum, waterOk() ? 1 : 0, pumpOn ? 1 : 0, autoMode ? 'A' : 'M',
-           minSoil, runSec, waitSec, "?AS"[activeNet], timeOk() ? 1 : 0, rem, effMin(), (int)cloudState);
+           minSoil, runSec, waitSec, "?AS"[activeNet], timeOk() ? 1 : 0, rem, effMin(), (int)cloudState,
+           errFlags(), rssiNow(), pz, tp);
   return String(b);
 }
 String cfgLine() {
-  char b[300];
+  char b[420];
   snprintf(b, sizeof(b),
-           "C:id=%s;name=%s;manrun=%d;maxday=%d;skip=%d;flow=%d;buzz=%d;qs=%d;qe=%d;fpol=%d;hT=%d;hB=%d;dht=%d;cloud=%d;tot=%lu;dc=%d",
-           apSsid.c_str(), devName.c_str(), manRun, maxDay, skipAbove, flowMl, buzzOn, qs, qe, fpol, hT, hB,
-           dhtType, cloudOn, totSec, dayCount);
+           "C:id=%s;name=%s;ver=%s;up=%lu;manrun=%d;maxday=%d;skip=%d;flow=%d;buzz=%d;qs=%d;qe=%d;fpol=%d;hT=%d;hB=%d;dht=%d;cloud=%d;tot=%lu;dc=%d;tankcap=%d;tankml=%ld;nw1=%d;nw2=%d",
+           apSsid.c_str(), devName.c_str(), FW_VER, millis() / 60000UL, manRun, maxDay, skipAbove, flowMl, buzzOn, qs, qe, fpol, hT, hB,
+           dhtType, cloudOn, totSec, dayCount, tankCap, tankMl(), nw1, nw2);
   return String(b);
 }
 String allLines() {
@@ -170,6 +206,9 @@ void setCfg(String k, String v) {
   else if (k == "hB") hB = constrain(n, 0, 40);
   else if (k == "dht") dhtType = (n == 22) ? 22 : 11;
   else if (k == "cloud") cloudOn = n ? 1 : 0;
+  else if (k == "tankcap") tankCap = constrain(n, 0, 50000);
+  else if (k == "nw1") nw1 = constrain(n, 0, 23);
+  else if (k == "nw2") nw2 = constrain(n, 0, 23);
   else return;
   saveCfg();
 }
@@ -182,6 +221,21 @@ void handleCmd(String s) {
   else if (s == "P:0") setPump(false, 0);
   else if (s == "K:D") rawDry = rawSoil;
   else if (s == "K:W") rawWet = rawSoil;
+  else if (s == "K:R") { tankBase = totSec; prefs.putULong("tbase", tankBase); return; }       // tangki baru diisi penuh
+  else if (s.startsWith("PZ:")) {                                                             // tunda siram otomatis N menit (0 = lanjut)
+    long m = s.substring(3).toInt();
+    if (m <= 0) pauseUntil = 0;
+    else { pauseUntil = millis() + (unsigned long)constrain(m, 1, 10080) * 60000UL; setPump(false, 0); }
+    return;
+  } else if (s.startsWith("D:")) {                                                            // siram sejumlah ml (dibatasi maks. siram manual)
+    long ml = s.substring(2).toInt();
+    if (ml > 0) {
+      unsigned long ms = (unsigned long)ml * 1000UL / (unsigned long)(flowMl > 0 ? flowMl : 1);
+      if (ms > (unsigned long)manRun * 1000UL) ms = (unsigned long)manRun * 1000UL;
+      setPump(true, ms);
+    }
+    return;
+  }
   else if (s.startsWith("T:")) {
     int a, b, c;
     if (sscanf(s.c_str() + 2, "%d,%d,%d", &a, &b, &c) == 3) {
@@ -324,6 +378,7 @@ void readSensors() {
   sensorOk = rawSoil > 200 && rawSoil < 4000;
   soilPct = (rawDry == rawWet) ? 0 : constrain(map(rawSoil, rawDry, rawWet, 0, 100), 0, 100);
   float t = dht->readTemperature(), h = dht->readHumidity();
+  if (isnan(t) || isnan(h)) { if (dhtFail < 100) dhtFail++; } else dhtFail = 0;
   if (!isnan(t)) temp = t;
   if (!isnan(h)) hum = (int)h;
 }
@@ -334,7 +389,7 @@ void control() {
   if (dk != dayKey) { dayKey = dk; dayCount = 0; }
   if (pumpOn) {
     if (!waterOk() || now - pumpStart >= pumpLimit || now - pumpStart >= MAX_PUMP_MS) setPump(false, 0);
-  } else if (autoMode && sensorOk && waterOk() && soilPct < effMin() &&
+  } else if (autoMode && autoAllowed() && sensorOk && waterOk() && soilPct < effMin() &&
              (!hasRun || now - lastRun >= (unsigned long)waitSec * 1000UL)) {
     autoStart((unsigned long)runSec * 1000UL);
   }
@@ -347,7 +402,7 @@ void checkSched() {
   long key = (long)tm.tm_yday * 1440 + tm.tm_hour * 60 + tm.tm_min;
   if (key == lastSchedKey) return;                 // sekali per menit
   lastSchedKey = key;
-  if (!autoMode || !sensorOk || soilPct >= skipAbove) return;
+  if (!autoMode || !autoAllowed() || !sensorOk || soilPct >= skipAbove) return;
   for (int i = 0; i < 4; i++) {
     if (sch[i].en && sch[i].h == tm.tm_hour && sch[i].m == tm.tm_min && ((sch[i].days >> tm.tm_wday) & 1)) {
       autoStart((unsigned long)sch[i].dur * 1000UL);
@@ -400,6 +455,7 @@ void setup() {
 void loop() {
   button(); control(); alarms(); checkSched();
   if (millis() - lastSense >= 2000) { lastSense = millis(); readSensors(); }
+  if (activeNet == NET_STA && WiFi.status() != WL_CONNECTED && millis() - lastWifiTry > 30000) { lastWifiTry = millis(); WiFi.reconnect(); }
   server.handleClient();
   udpLoop();
   if (restartAt && millis() > restartAt) ESP.restart();

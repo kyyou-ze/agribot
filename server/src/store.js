@@ -11,10 +11,12 @@ const now = () => Math.floor(Date.now() / 1000);
 function dev(id) {
   const d = (db[id] ||= {
     ts: 0, online: false, status: '', extra: [], q: [], samples: [], events: [], lastSample: 0, lastDry: 0,
-    notify: { ntfy: '', tg: '', w: true, p: true, d: true, o: true },
+    notify: { ntfy: '', tg: '', w: true, p: true, d: true, o: true, daily: -1 },
   });
   d.tokens ||= [];            // token Firebase (HP yang terdaftar)
   d.ai ||= { day: '', n: 0 }; // kuota AI harian
+  d.pids ||= {};              // token -> project Firebase asal (untuk mendeteksi salah proyek)
+  if (d.notify.daily === undefined) d.notify.daily = -1; // jam ringkasan harian (-1 = mati)
   return d;
 }
 

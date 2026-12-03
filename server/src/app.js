@@ -6,6 +6,7 @@ const handle = require('./routes');
 const { startWatchdog } = require('./device');
 const fcm = require('./fcm');
 const sim = require('./simulator');
+const summary = require('./summary');
 
 function start() {
   if (cfg.API_KEY.length < 8) {
@@ -30,6 +31,7 @@ function start() {
   });
   startWatchdog();
   if (sim.enabled()) sim.start();
+  summary.start();
   setInterval(save, 30000);
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { save(); process.exit(0); });
 }

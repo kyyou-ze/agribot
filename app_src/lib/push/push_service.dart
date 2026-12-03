@@ -3,3 +3,5 @@
 const bool pushAvailable = false;
 
 Future<String?> initPush(void Function(String token) onToken) async => null;
+
+String? pushProjectId() => null;

@@ -4,6 +4,7 @@
 Pemakaian:  python3 scripts/patch_android.py <folder_proyek> [--firebase]
 
 Selalu:
+  - pasang branding (ikon adaptive, ikon notifikasi, splash Android 12) dari branding/android/res
   - izin INTERNET & POST_NOTIFICATIONS, izinkan HTTP lokal (alat), nama aplikasi "Akar Siaga"
   - core library desugaring (dibutuhkan flutter_local_notifications)
 Dengan --firebase (hanya bila google-services.json tersedia):
@@ -14,6 +15,7 @@ Gagal dengan pesan jelas (exit 1) bila format file gradle tidak dikenali.
 import json
 import os
 import re
+import shutil
 import sys
 
 PACKAGE = "id.akarsiaga.akar_siaga"
@@ -50,7 +52,30 @@ def patch_manifest(root):
     )
     s = s.replace("<application", perms + '<application android:usesCleartextTraffic="true"', 1)
     s = re.sub(r'android:label="[^"]*"', 'android:label="Akar Siaga"', s, count=1)
+    if "android:roundIcon" not in s:
+        s = re.sub(r'(android:icon="@mipmap/ic_launcher")', r'\1\n        android:roundIcon="@mipmap/ic_launcher_round"', s, count=1)
     write(p, s)
+
+
+def install_branding(root):
+    """Salin resource branding (ikon, splash) ke proyek Android hasil flutter create."""
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "branding", "android", "res")
+    if not os.path.isdir(src):
+        die("folder branding/android/res tidak ditemukan (jalankan scripts/make_branding.py)")
+    shutil.copytree(src, os.path.join(root, "android/app/src/main/res"), dirs_exist_ok=True)
+
+
+def firebase_manifest_meta(root):
+    """Ikon & warna notifikasi push Firebase (tanpa ini Android memakai kotak abu-abu)."""
+    p = os.path.join(root, "android/app/src/main/AndroidManifest.xml")
+    s = read(p)
+    meta = (
+        '    <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_akar"/>\n'
+        '    <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/akar_green"/>\n'
+    )
+    if "</application>" not in s:
+        die("AndroidManifest.xml tidak punya </application>")
+    write(p, s.replace("</application>", meta + "    </application>", 1))
 
 
 def patch_app_gradle(root, firebase):
@@ -126,9 +151,11 @@ def main():
     if firebase:
         validate_google_services(root)
     patch_manifest(root)
+    install_branding(root)
     patch_app_gradle(root, firebase)
     if firebase:
         patch_settings_gradle(root)
+        firebase_manifest_meta(root)
     print("Patch Android selesai" + (" (dengan Firebase)" if firebase else ""))
 
 

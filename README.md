@@ -38,7 +38,8 @@ Egg Node.js 18+, startup file `server.js`, tanpa `npm install`. Isi pengaturan l
 | `SIMULATOR` | `1` = aktifkan **mode uji** (alat virtual `AkarSiaga-DEMO`) saat alat asli belum jadi |
 | `SIM_SPEED` | Kecepatan tanah mengering di simulator (bawaan 6; makin besar makin cepat) |
 | `GEMINI_API_KEY` | Kunci dari Google AI Studio (mengaktifkan fitur AI) |
-| `GEMINI_MODEL` | Nama model; bawaan `gemini-flash-latest`. Cek daftar model terbaru di AI Studio |
+| `GEMINI_MODEL` | Nama model; bawaan `gemini-3.5-flash-lite`. Cek nama model terbaru di AI Studio bila berubah |
+| `TZ_OFFSET_H` | Zona waktu untuk ringkasan harian (bawaan 7 = WIB) |
 | `AI_DAILY_LIMIT` | Batas pemakaian AI per alat per hari (bawaan 30) |
 | `TG_BOT_TOKEN` | Bot Telegram (opsional) |
 | `NTFY_SERVER` | Server ntfy (bawaan `https://ntfy.sh`) |
@@ -90,10 +91,21 @@ Beranda > **Asisten AI**: tanya jawab (konteks otomatis: kelembaban, suhu, riway
 AI hanya **menyarankan**. Usulannya dipangkas server ke rentang aman (batas siram ±15 poin, lama/jeda maks 2× dan min ½ nilai sekarang),
 dan pompa tetap dikendalikan aturan + pengaman di alat.
 
+## Ikon, splash, dan branding
+Sumber logo: `branding/akar_siaga_original.svg` (dari file artwork). `python3 scripts/make_branding.py` memperbaikinya dan membuat semua resource Android
+(ikon adaptive, ikon lama, ikon notifikasi, splash Android 12) ke `branding/android/res`, lalu `patch_android.py` memasangnya saat build.
+Catatan: path asli artwork memuat `M x y <titik implisit>` yang seharusnya relatif sehingga tergambar rusak; skrip memperbaikinya (terbukti 0 piksel berbeda).
+
+## Notifikasi tidak masuk saat aplikasi ditutup?
+Setelan > Notifikasi > **Cek & tes notifikasi** memeriksa tiap mata rantai (APK berFirebase, izin, token, service account di server, kecocokan proyek,
+pendaftaran HP, hasil kirim terakhir) dan punya tombol **Tes saat aplikasi ditutup**. Di HP Xiaomi/Oppo/Vivo aktifkan Autostart dan baterai "Tanpa batasan".
+
 ## Pengujian
 ```
-cd server && node test/smoke.js          # 55 uji: Firebase (JWT RSA), Gemini, kuota, simulator, validasi
-python3 scripts/test_patch_android.py    # 20 uji: patch gradle Kotlin DSL & Groovy
+cd server && node test/smoke.js          # 82 uji: Firebase (JWT RSA), Gemini, kuota, simulator, diagnosa push, validasi
+python3 scripts/test_patch_android.py    # patch gradle Kotlin DSL & Groovy + branding
+sh firmware/tools/check_firmware.sh      # sintaks firmware (header Arduino tiruan)
+sh firmware/tools/run_logic_test.sh      # logika firmware di komputer (tunda, dosis, tangki, jam larangan)
 ```
 Belum teruji di lingkungan pengembangan ini: kompilasi Dart/Flutter, firmware di ESP32, panel Pterodactyl dan Firebase/Gemini sungguhan.
 Bila build pertama gagal, kirim log Actions-nya.

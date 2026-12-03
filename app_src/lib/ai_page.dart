@@ -7,18 +7,14 @@ import 'widgets.dart';
 String _clean(String t) =>
     t.replaceAll('**', '').replaceAll(RegExp(r'^\s*[\*\-]\s+', multiLine: true), '• ').trim();
 
-void openAi(BuildContext c, AppState s, {String? prompt}) =>
-    Navigator.push(c, MaterialPageRoute(builder: (_) => AiPage(s, initialPrompt: prompt)));
-
-class AiPage extends StatefulWidget {
+class AiView extends StatefulWidget {
   final AppState s;
-  final String? initialPrompt;
-  const AiPage(this.s, {super.key, this.initialPrompt});
+  const AiView(this.s, {super.key});
   @override
-  State<AiPage> createState() => _AiPageState();
+  State<AiView> createState() => _AiViewState();
 }
 
-class _AiPageState extends State<AiPage> {
+class _AiViewState extends State<AiView> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   int _tab = 0, _left = -1;
@@ -31,6 +27,8 @@ class _AiPageState extends State<AiPage> {
   @override
   void initState() {
     super.initState();
+    s.addListener(_checkPrompt);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkPrompt());
     final svc = s.aiService();
     if (svc == null) {
       _note = 'Isi URL server, kunci API, dan ID alat di Setelan > Koneksi dulu.';
@@ -41,12 +39,21 @@ class _AiPageState extends State<AiPage> {
     }).catchError((e) {
       if (mounted) setState(() => _note = aiErr(e));
     });
-    final p = widget.initialPrompt;
-    if (p != null) WidgetsBinding.instance.addPostFrameCallback((_) => _send(p));
+  }
+
+  @override
+  void _checkPrompt() {
+    if (!mounted || s.pendingPrompt == null) return;
+    final p = s.takePrompt();
+    if (p != null) {
+      setState(() => _tab = 0);
+      _send(p);
+    }
   }
 
   @override
   void dispose() {
+    s.removeListener(_checkPrompt);
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -125,19 +132,15 @@ class _AiPageState extends State<AiPage> {
   @override
   Widget build(BuildContext c) {
     final cs = Theme.of(c).colorScheme;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Asisten AI'),
-        actions: [
-          IconButton(
-            tooltip: 'Hapus percakapan',
-            icon: const Icon(Icons.delete_outline),
-            onPressed: () => setState(() => s.aiMsgs.clear()),
-          ),
-        ],
-      ),
-      body: SafeArea(
+    return SafeArea(
         child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 8, 4),
+            child: Row(children: [
+              Expanded(child: Text('Asisten AI', style: Theme.of(c).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -.5))),
+              IconButton(tooltip: 'Hapus percakapan', icon: const Icon(Icons.delete_outline), onPressed: () => setState(() => s.aiMsgs.clear())),
+            ]),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: SizedBox(
@@ -168,7 +171,6 @@ class _AiPageState extends State<AiPage> {
             ),
           ),
         ]),
-      ),
     );
   }
 
