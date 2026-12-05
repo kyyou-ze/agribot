@@ -20,7 +20,7 @@
 #define PIN_LED_B  33   // LED Biru di GPIO 33 (dengan resistor 220 Ohm)
 #define PIN_BTN    13   // Push button ke GND
 #define MAX_PUMP_MS 60000UL
-#define FW_VER "5.5"
+#define FW_VER "5.2"
 
 enum { NET_AP = 1, NET_STA = 2 };
 struct Sched { uint8_t en, h, m, dur, days; };
