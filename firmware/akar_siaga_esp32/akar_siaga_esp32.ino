@@ -12,16 +12,16 @@
 #include <Preferences.h>
 #include <sys/time.h>
 
-// ---------- PIN ----------
+// ---------- PIN (Dipindah ke GPIO yang aman saat booting) ----------
 #define PIN_SOIL   34
-#define PIN_RELAY  26   // relay low trigger
+#define PIN_RELAY  22   // Pindah ke GPIO 22 (relay low trigger)
 #define PIN_FLOAT  27   // float switch ke GND
 #define PIN_DHT    4
-#define PIN_BUZZER 25   // buzzer low trigger (3 pin: VCC, IN, GND)
+#define PIN_BUZZER 21   // Pindah ke GPIO 21 (buzzer low trigger, 3 pin: VCC, IN, GND)
 #define PIN_LED    2
 #define PIN_BTN    13   // push button ke GND
 #define MAX_PUMP_MS 60000UL
-#define FW_VER "5.2"
+#define FW_VER "5.1"
 
 enum { NET_AP = 1, NET_STA = 2 };
 struct Sched { uint8_t en, h, m, dur, days; };   // days: bit0=Minggu ... bit6=Sabtu
@@ -67,7 +67,7 @@ bool quiet() {
   return qs < qe ? (h >= qs && h < qe) : (h >= qs || h < qe);
 }
 
-// PERBAIKAN BUZZER LOW TRIGGER: HIGH = Mati, LOW = Nyala/Bunyi
+// BUZZER LOW TRIGGER: HIGH = Mati, LOW = Nyala/Bunyi
 void beepRaw(int n, int ms) {
   if (!buzzOn) return;
   for (int i = 0; i < n; i++) { 
@@ -438,12 +438,12 @@ void button() {
 }
 
 void setup() {
-  // Inisialisasi awal pin Relay & Buzzer ke HIGH (Mati untuk modul Low Trigger)
-  pinMode(PIN_RELAY, OUTPUT); 
-  digitalWrite(PIN_RELAY, HIGH);   // Pompa OFF
+  // Set HIGH terlebih dahulu SEBELUM pinMode untuk mencegah sinyal LOW sesaat saat booting
+  digitalWrite(PIN_RELAY, HIGH);
+  digitalWrite(PIN_BUZZER, HIGH);
 
+  pinMode(PIN_RELAY, OUTPUT); 
   pinMode(PIN_BUZZER, OUTPUT); 
-  digitalWrite(PIN_BUZZER, HIGH);  // Buzzer OFF
 
   pinMode(PIN_LED, OUTPUT);
   pinMode(PIN_FLOAT, INPUT_PULLUP); 
