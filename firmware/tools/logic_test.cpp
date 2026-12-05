@@ -71,7 +71,7 @@ int main() {
   puts("== bendera error ==");
   sensorOk = false; OK(errFlags() & 1, "sensor tanah bermasalah -> bit0");
   sensorOk = true; dhtFail = 5; OK(errFlags() & 2, "DHT gagal 5x -> bit1"); dhtFail = 0; OK(!(errFlags() & 2), "DHT pulih -> bit1 hilang");
-  OK(cfgVal("ver") == "5.1" && cfgVal("up") != "", "versi firmware & uptime ada di baris pengaturan");
+  OK(cfgVal("ver") == "5.2" && cfgVal("up") != "", "versi firmware & uptime ada di baris pengaturan");
   printf("\n%s\n", fails ? "ADA YANG GAGAL" : "SEMUA UJI LOGIKA LOLOS");
   return fails ? 1 : 0;
 }
