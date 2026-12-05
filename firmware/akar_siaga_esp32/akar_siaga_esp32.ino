@@ -20,8 +20,10 @@
 #define PIN_BUZZER 25
 #define PIN_LED    2
 #define PIN_BTN    13   // push button ke GND
+#define PIN_LED_OK  32  // LED HIJAU (status)  : GPIO -> resistor 220 ohm -> LED(+) ... LED(-) -> GND
+#define PIN_LED_ERR 33  // LED MERAH (peringatan): idem
 #define MAX_PUMP_MS 60000UL
-#define FW_VER "5.1"
+#define FW_VER "5.2"
 
 enum { NET_AP = 1, NET_STA = 2 };
 struct Sched { uint8_t en, h, m, dur, days; };   // days: bit0=Minggu ... bit6=Sabtu
@@ -48,6 +50,7 @@ int nw1 = 0, nw2 = 0, tankCap = 0;               // jam larangan siram otomatis;
 unsigned long tankBase = 0, pauseUntil = 0;      // totSec saat tangki terakhir diisi; batas waktu jeda siram (millis)
 int dhtFail = 0;                                 // jumlah gagal baca DHT beruntun
 unsigned long lastWifiTry = 0;
+int ledOn = 1;                                   // LED indikator hijau/merah (1 = hidup)
 int dayCount = 0; long dayKey = -1;
 volatile int cloudState = 0;                      // 0 mati, 1 tersambung, 2 gagal
 
@@ -97,6 +100,38 @@ int errFlags() {                                 // bit0 sensor tanah, bit1 DHT,
 }
 int rssiNow() { return (activeNet == NET_STA && WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0; }
 
+// ---------- LED indikator: hijau = status jaringan, merah = peringatan ----------
+bool blinkAt(unsigned long now, unsigned long period) { return (now / (period / 2)) % 2 == 0; }
+int tankPctNow() {                               // sisa tangki (%), -1 bila kapasitas tidak diatur
+  long tm = tankMl();
+  return (tankCap > 0 && tm >= 0) ? (int)(tm * 100 / tankCap) : -1;
+}
+bool ledOkState(unsigned long now) {             // HIJAU
+  if (!ledOn) return false;
+  if (activeNet == NET_AP) return blinkAt(now, 1000);               // mode pemasangan: kedip pelan
+  if (WiFi.status() != WL_CONNECTED) return false;                  // WiFi putus: mati
+  if (cloudOn && cloudState == 2) return blinkAt(now, 250);         // WiFi ok tapi server gagal: kedip cepat
+  return true;                                                      // normal: menyala terus
+}
+bool ledErrState(unsigned long now) {            // MERAH
+  if (!ledOn) return false;
+  if (!waterOk()) return blinkAt(now, 250);                         // air habis: kedip cepat
+  if (!sensorOk || dhtFail >= 5) return true;                       // sensor bermasalah: menyala terus
+  int tp = tankPctNow();
+  if (tp >= 0 && tp < 20) return blinkAt(now, 1000);                // tangki hampir habis: kedip pelan
+  return false;                                                     // normal: mati
+}
+void updateLeds() {
+  unsigned long now = millis();
+  digitalWrite(PIN_LED_OK, ledOkState(now) ? HIGH : LOW);
+  digitalWrite(PIN_LED_ERR, ledErrState(now) ? HIGH : LOW);
+}
+void lampTest() {                                // uji lampu singkat saat alat menyala
+  if (!ledOn) return;
+  digitalWrite(PIN_LED_OK, HIGH); digitalWrite(PIN_LED_ERR, HIGH); delay(500);
+  digitalWrite(PIN_LED_OK, LOW); digitalWrite(PIN_LED_ERR, LOW);
+}
+
 int effMin() {                                     // "smart panas": batas siram naik saat suhu tinggi
   int m = minSoil;
   if (hT > 0 && temp > -50 && temp >= hT) m += hB;
@@ -111,6 +146,7 @@ void saveCfg() {
   prefs.putInt("fpol", fpol); prefs.putInt("hT", hT); prefs.putInt("hB", hB); prefs.putInt("dht", dhtType);
   prefs.putInt("cloud", cloudOn);
   prefs.putInt("nw1", nw1); prefs.putInt("nw2", nw2); prefs.putInt("tankcap", tankCap);
+  prefs.putInt("led", ledOn);
 }
 
 void loadCfg() {
@@ -121,7 +157,7 @@ void loadCfg() {
   flowMl = prefs.getInt("flow", 30); buzzOn = prefs.getInt("buzz", 1); qs = prefs.getInt("qs", 22); qe = prefs.getInt("qe", 6);
   fpol = prefs.getInt("fpol", 0); hT = prefs.getInt("hT", 0); hB = prefs.getInt("hB", 10);
   dhtType = prefs.getInt("dht", 11); cloudOn = prefs.getInt("cloud", 0); totSec = prefs.getULong("tot", 0);
-  nw1 = prefs.getInt("nw1", 0); nw2 = prefs.getInt("nw2", 0); tankCap = prefs.getInt("tankcap", 0); tankBase = prefs.getULong("tbase", 0);
+  nw1 = prefs.getInt("nw1", 0); nw2 = prefs.getInt("nw2", 0); tankCap = prefs.getInt("tankcap", 0); tankBase = prefs.getULong("tbase", 0); ledOn = prefs.getInt("led", 1);
   netMode = prefs.getInt("net", NET_AP); if (netMode != NET_STA) netMode = NET_AP;
   staSsid = prefs.getString("ssid", ""); staPass = prefs.getString("pass", "");
   devName = prefs.getString("name", "Akar Siaga"); apPass = prefs.getString("apw", "akarsiaga123");
@@ -159,8 +195,7 @@ String statusLine() {
   unsigned long el = millis() - pumpStart;
   unsigned long rem = (pumpOn && pumpLimit > el) ? (pumpLimit - el) / 1000 : 0;
   int pz = paused() ? (int)((pauseUntil - millis() + 59999UL) / 60000UL) : 0;   // dibulatkan ke atas
-  long tm = tankMl();
-  int tp = (tankCap > 0 && tm >= 0) ? (int)(tm * 100 / tankCap) : -1;
+  int tp = tankPctNow();
   snprintf(b, sizeof(b), "%d,%d,%.1f,%d,%d,%d,%c,%d,%d,%d,%c,%d,%lu,%d,%d,%d,%d,%d,%d",
            soilPct, rawSoil, temp, hum, waterOk() ? 1 : 0, pumpOn ? 1 : 0, autoMode ? 'A' : 'M',
            minSoil, runSec, waitSec, "?AS"[activeNet], timeOk() ? 1 : 0, rem, effMin(), (int)cloudState,
@@ -168,11 +203,11 @@ String statusLine() {
   return String(b);
 }
 String cfgLine() {
-  char b[420];
+  char b[440];
   snprintf(b, sizeof(b),
-           "C:id=%s;name=%s;ver=%s;up=%lu;manrun=%d;maxday=%d;skip=%d;flow=%d;buzz=%d;qs=%d;qe=%d;fpol=%d;hT=%d;hB=%d;dht=%d;cloud=%d;tot=%lu;dc=%d;tankcap=%d;tankml=%ld;nw1=%d;nw2=%d",
+           "C:id=%s;name=%s;ver=%s;up=%lu;manrun=%d;maxday=%d;skip=%d;flow=%d;buzz=%d;qs=%d;qe=%d;fpol=%d;hT=%d;hB=%d;dht=%d;cloud=%d;tot=%lu;dc=%d;tankcap=%d;tankml=%ld;nw1=%d;nw2=%d;led=%d",
            apSsid.c_str(), devName.c_str(), FW_VER, millis() / 60000UL, manRun, maxDay, skipAbove, flowMl, buzzOn, qs, qe, fpol, hT, hB,
-           dhtType, cloudOn, totSec, dayCount, tankCap, tankMl(), nw1, nw2);
+           dhtType, cloudOn, totSec, dayCount, tankCap, tankMl(), nw1, nw2, ledOn);
   return String(b);
 }
 String allLines() {
@@ -209,6 +244,7 @@ void setCfg(String k, String v) {
   else if (k == "tankcap") tankCap = constrain(n, 0, 50000);
   else if (k == "nw1") nw1 = constrain(n, 0, 23);
   else if (k == "nw2") nw2 = constrain(n, 0, 23);
+  else if (k == "led") ledOn = n ? 1 : 0;
   else return;
   saveCfg();
 }
@@ -435,6 +471,7 @@ void button() {
 void setup() {
   pinMode(PIN_RELAY, OUTPUT); digitalWrite(PIN_RELAY, HIGH);   // pompa OFF
   pinMode(PIN_BUZZER, OUTPUT); pinMode(PIN_LED, OUTPUT);
+  pinMode(PIN_LED_OK, OUTPUT); pinMode(PIN_LED_ERR, OUTPUT);
   pinMode(PIN_FLOAT, INPUT_PULLUP); pinMode(PIN_BTN, INPUT_PULLUP);
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_SOIL, ADC_11db);
@@ -449,11 +486,12 @@ void setup() {
   xTaskCreatePinnedToCore(cloudTask, "cloud", 12288, NULL, 1, NULL, 0);
 
   readSensors();
+  lampTest();
   beepRaw(activeNet, 80);                          // 1 bip = Hotspot, 2 bip = Router
 }
 
 void loop() {
-  button(); control(); alarms(); checkSched();
+  button(); control(); alarms(); checkSched(); updateLeds();
   if (millis() - lastSense >= 2000) { lastSense = millis(); readSensors(); }
   if (activeNet == NET_STA && WiFi.status() != WL_CONNECTED && millis() - lastWifiTry > 30000) { lastWifiTry = millis(); WiFi.reconnect(); }
   server.handleClient();
