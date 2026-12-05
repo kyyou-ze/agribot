@@ -1,8 +1,6 @@
 // Akar Siaga v4 - ESP32 DevKit V1 (tanpa Bluetooth)
 // Jaringan: AP  = alat membuat WiFi "AkarSiaga-XXXX" (default, sandi akarsiaga123)
 //           STA = masuk WiFi router; bila server diisi, data disinkronkan ke server (Cloud)
-// Library: "DHT sensor library" + "Adafruit Unified Sensor". Sisanya bawaan core ESP32.
-// Bila muncul "Sketch too big": Tools > Partition Scheme > "Huge APP (3MB No OTA/1MB SPIFFS)"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <WiFiUdp.h>
@@ -12,19 +10,20 @@
 #include <Preferences.h>
 #include <sys/time.h>
 
-// ---------- PIN (Dipindah ke GPIO yang aman saat booting) ----------
+// ---------- PIN DEFINITION ----------
 #define PIN_SOIL   34
-#define PIN_RELAY  22   // Pindah ke GPIO 22 (relay low trigger)
-#define PIN_FLOAT  27   // float switch ke GND
+#define PIN_RELAY  22   // Relay di GPIO 22 (Aman, Low Trigger)
+#define PIN_FLOAT  27   // Float switch ke GND
 #define PIN_DHT    4
-#define PIN_BUZZER 21   // Pindah ke GPIO 21 (buzzer low trigger, 3 pin: VCC, IN, GND)
-#define PIN_LED    2
-#define PIN_BTN    13   // push button ke GND
+#define PIN_BUZZER 21   // Buzzer di GPIO 21 (Aman, Low Trigger)
+#define PIN_LED_M  32   // LED Merah di GPIO 32 (dengan resistor 220 Ohm)
+#define PIN_LED_B  33   // LED Biru di GPIO 33 (dengan resistor 220 Ohm)
+#define PIN_BTN    13   // Push button ke GND
 #define MAX_PUMP_MS 60000UL
-#define FW_VER "5.2"
+#define FW_VER "5.5"
 
 enum { NET_AP = 1, NET_STA = 2 };
-struct Sched { uint8_t en, h, m, dur, days; };   // days: bit0=Minggu ... bit6=Sabtu
+struct Sched { uint8_t en, h, m, dur, days; };
 
 DHT *dht;
 Preferences prefs;
@@ -40,16 +39,16 @@ unsigned long restartAt = 0;
 
 bool autoMode = true, pumpOn = false, sensorOk = true, hasRun = false;
 int minSoil = 55, runSec = 5, waitSec = 60, rawDry = 3000, rawWet = 1300;
-// pengaturan (bisa diubah dari aplikasi)
 int manRun = 30, maxDay = 0, skipAbove = 85, flowMl = 30, buzzOn = 1, qs = 22, qe = 6;
 int fpol = 0, hT = 0, hB = 10, dhtType = 11, cloudOn = 0;
+
 unsigned long totSec = 0;
-int nw1 = 0, nw2 = 0, tankCap = 0;               // jam larangan siram otomatis; kapasitas tangki (ml, 0 = tidak dipakai)
-unsigned long tankBase = 0, pauseUntil = 0;      // totSec saat tangki terakhir diisi; batas waktu jeda siram (millis)
-int dhtFail = 0;                                 // jumlah gagal baca DHT beruntun
+int nw1 = 0, nw2 = 0, tankCap = 0;               
+unsigned long tankBase = 0, pauseUntil = 0;      
+int dhtFail = 0;                                 
 unsigned long lastWifiTry = 0;
 int dayCount = 0; long dayKey = -1;
-volatile int cloudState = 0;                      // 0 mati, 1 tersambung, 2 gagal
+volatile int cloudState = 0;                      
 
 int soilPct = 0, rawSoil = 0, hum = 0;
 float temp = -99;
@@ -67,7 +66,7 @@ bool quiet() {
   return qs < qe ? (h >= qs && h < qe) : (h >= qs || h < qe);
 }
 
-// BUZZER LOW TRIGGER: HIGH = Mati, LOW = Nyala/Bunyi
+// Buzzer Low Trigger: HIGH = Mati, LOW = Nyala/Bunyi
 void beepRaw(int n, int ms) {
   if (!buzzOn) return;
   for (int i = 0; i < n; i++) { 
@@ -76,25 +75,25 @@ void beepRaw(int n, int ms) {
     digitalWrite(PIN_BUZZER, HIGH);  // Mati
     delay(ms); 
   }
-  digitalWrite(PIN_BUZZER, HIGH);    // Pastikan mati setelah selesai
+  digitalWrite(PIN_BUZZER, HIGH);
 }
 void alarmBeep(int n, int ms) { if (!quiet()) beepRaw(n, ms); }
 
-// ---------- Fitur tambahan ----------
-bool inNoWater() {                               // jam larangan siram otomatis (mis. tengah hari terik)
+// ---------- Fitur Tambahan ----------
+bool inNoWater() {                              
   if (nw1 == nw2 || !timeOk()) return false;
   time_t t = time(nullptr) + tzOff; struct tm tm; gmtime_r(&t, &tm);
   int h = tm.tm_hour;
   return nw1 < nw2 ? (h >= nw1 && h < nw2) : (h >= nw1 || h < nw2);
 }
-bool paused() { return pauseUntil != 0 && (long)(pauseUntil - millis()) > 0; }   // "tunda siram"
+bool paused() { return pauseUntil != 0 && (long)(pauseUntil - millis()) > 0; }   
 bool autoAllowed() { return !paused() && !inNoWater(); }
-long tankMl() {                                  // perkiraan sisa air (ml) = kapasitas - pemakaian sejak diisi; -1 bila tidak dipakai
+long tankMl() {                                  
   if (tankCap <= 0) return -1;
   long used = (long)(totSec - tankBase) * flowMl;
   return max(0L, (long)tankCap - used);
 }
-int errFlags() {                                 // bit0 sensor tanah, bit1 DHT, bit2 tangki habis, bit3 cloud gagal, bit4 sedang ditunda
+int errFlags() {                                 
   int f = 0;
   if (!sensorOk) f |= 1;
   if (dhtFail >= 5) f |= 2;
@@ -105,7 +104,7 @@ int errFlags() {                                 // bit0 sensor tanah, bit1 DHT,
 }
 int rssiNow() { return (activeNet == NET_STA && WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0; }
 
-int effMin() {                                     // "smart panas": batas siram naik saat suhu tinggi
+int effMin() {                                     
   int m = minSoil;
   if (hT > 0 && temp > -50 && temp >= hT) m += hB;
   return constrain(m, 5, 98);
@@ -138,20 +137,22 @@ void loadCfg() {
   else for (int i = 0; i < 4; i++) sch[i] = Sched{0, (uint8_t)(6 + i * 4), 0, 5, 127};
 }
 
+// ---------- Kontrol Relay & Pompa ----------
 void setPump(bool on, unsigned long limitMs) {
-  if (on && !waterOk()) return;
+  if (on && !waterOk()) return; 
   if (on && !pumpOn) { pumpStart = millis(); pumpLimit = limitMs; }
   if (!on && pumpOn) {
     lastRun = millis(); hasRun = true;
     totSec += (millis() - pumpStart) / 1000; prefs.putULong("tot", totSec);
   }
   pumpOn = on;
-  // Low trigger Relay: LOW = Nyala/Pompa Hidup, HIGH = Mati/Pompa Mati
+  
+  // Logika Low Trigger: ON = LOW (Relay Hidup), OFF = HIGH (Relay Mati)
   digitalWrite(PIN_RELAY, on ? LOW : HIGH);
-  digitalWrite(PIN_LED, on ? HIGH : LOW);
+  digitalWrite(PIN_LED_M, on ? HIGH : LOW); // LED Merah menyala saat pompa aktif
 }
 
-void autoStart(unsigned long ms) {                 // penyiraman otomatis/jadwal, dibatasi per hari
+void autoStart(unsigned long ms) {                 
   if (maxDay > 0 && dayCount >= maxDay) return;
   setPump(true, ms);
   if (pumpOn) dayCount++;
@@ -310,8 +311,7 @@ void startSta() {
   WiFi.mode(WIFI_STA);
   WiFi.begin(staSsid.c_str(), staPass.c_str());
   unsigned long t = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t < 15000) { delay(250); digitalWrite(PIN_LED, !digitalRead(PIN_LED)); }
-  digitalWrite(PIN_LED, LOW);
+  while (WiFi.status() != WL_CONNECTED && millis() - t < 15000) { delay(250); digitalWrite(PIN_LED_B, !digitalRead(PIN_LED_B)); }
   if (WiFi.status() == WL_CONNECTED) {
     activeNet = NET_STA;
     configTime(0, 0, "pool.ntp.org", "time.google.com");
@@ -376,7 +376,7 @@ void cloudTask(void *) {
   }
 }
 
-// ---------- Sensor & kontrol ----------
+// ---------- Sensor & Kontrol ----------
 void readSensors() {
   long sum = 0;
   for (int i = 0; i < 16; i++) { sum += analogRead(PIN_SOIL); delay(2); }
@@ -417,11 +417,30 @@ void checkSched() {
   }
 }
 
+// ---------- Alarm Buzzer & Indikator LED (Merah & Biru) ----------
 void alarms() {
+  // Indikator LED Biru (GPIO 33): Menyala stabil jika Wi-Fi/AP aktif, berkedip jika belum terhubung
+  if (activeNet == NET_STA && WiFi.status() == WL_CONNECTED) {
+    digitalWrite(PIN_LED_B, HIGH);
+  } else {
+    digitalWrite(PIN_LED_B, (millis() / 1000) % 2); 
+  }
+
+  // Jika tangki air kosong (Float Switch aktif) atau Sensor Error
   if (!waterOk()) {
-    if (!pumpOn) digitalWrite(PIN_LED, (millis() / 500) % 2);
-    if (millis() - lastBeep > 10000) { lastBeep = millis(); alarmBeep(2, 150); }
-  } else if (!pumpOn) digitalWrite(PIN_LED, LOW);
+    if (!pumpOn) digitalWrite(PIN_LED_M, (millis() / 300) % 2); // LED Merah (GPIO 32) kedip cepat tanda darurat air
+    if (millis() - lastBeep > 8000) { 
+      lastBeep = millis(); 
+      alarmBeep(3, 100); // Buzzer bunyi 3 kali tanda tangki kosong / air habis
+    }
+  } else if (!sensorOk) {
+    if (millis() - lastBeep > 12000) {
+      lastBeep = millis();
+      alarmBeep(1, 500); // Buzzer bunyi panjang 1 kali tanda sensor error
+    }
+  } else if (!pumpOn) {
+    digitalWrite(PIN_LED_M, LOW); // LED Merah mati saat normal & pompa mati
+  }
 }
 
 void button() {
@@ -438,14 +457,17 @@ void button() {
 }
 
 void setup() {
-  // Set HIGH terlebih dahulu SEBELUM pinMode untuk mencegah sinyal LOW sesaat saat booting
+  // Set HIGH terlebih dahulu SEBELUM pinMode untuk mencegah relay/buzzer menyala saat ESP32 booting
   digitalWrite(PIN_RELAY, HIGH);
   digitalWrite(PIN_BUZZER, HIGH);
+  digitalWrite(PIN_LED_M, LOW);
+  digitalWrite(PIN_LED_B, LOW);
 
   pinMode(PIN_RELAY, OUTPUT); 
   pinMode(PIN_BUZZER, OUTPUT); 
-
-  pinMode(PIN_LED, OUTPUT);
+  pinMode(PIN_LED_M, OUTPUT);
+  pinMode(PIN_LED_B, OUTPUT);
+  
   pinMode(PIN_FLOAT, INPUT_PULLUP); 
   pinMode(PIN_BTN, INPUT_PULLUP);
   
