@@ -58,7 +58,7 @@ jobs:
             --output-dir build_fw \
             firmware/akar_siaga_esp32
 
-          BOOT_APP0=$(find ~/.arduino15/packages/esp32/hardware/esp32 -name boot_app0.bin -type f -print -quit || true)
+          BOOT_APP0=$(find "$HOME/.arduino15/packages/esp32/hardware/esp32" -name boot_app0.bin -type f -print -quit 2>/dev/null || true)
           if [ -n "$BOOT_APP0" ]; then
             cp "$BOOT_APP0" build_fw/boot_app0.bin
           fi
@@ -67,8 +67,12 @@ jobs:
           PARTITIONS=build_fw/akar_siaga_esp32.ino.partitions.bin
           APP=build_fw/akar_siaga_esp32.ino.bin
           MERGED=build_fw/akar_siaga_esp32.ino.merged.bin
-          ESPTOOL=$(find ~/.arduino15/packages/esp32/tools/esptool_py -type f \\
-            \( -name esptool -o -name esptool.py \) -print -quit || true)
+          ESPTOOL_DIR="$HOME/.arduino15/packages/esp32/tools/esptool_py"
+
+          ESPTOOL=$(find "$ESPTOOL_DIR" -type f -name esptool.py -print -quit 2>/dev/null || true)
+          if [ -z "$ESPTOOL" ]; then
+            ESPTOOL=$(find "$ESPTOOL_DIR" -type f -name esptool -print -quit 2>/dev/null || true)
+          fi
 
           for file in "$BOOTLOADER" "$PARTITIONS" "$APP"; do
             if [ ! -f "$file" ]; then
@@ -76,8 +80,10 @@ jobs:
               exit 1
             fi
           done
+
           if [ -z "$ESPTOOL" ]; then
-            echo "esptool tidak ditemukan pada instalasi Arduino ESP32" >&2
+            echo "esptool tidak ditemukan di $ESPTOOL_DIR" >&2
+            find "$ESPTOOL_DIR" -maxdepth 3 -type f -print 2>/dev/null || true
             exit 1
           fi
 
@@ -87,12 +93,6 @@ jobs:
           fi
           set -- "$@" 0x10000 "$APP"
 
-          # esptool 5 memakai 'merge-bin'; versi sebelumnya memakai 'merge_bin'.
-          if [ "${ESPTOOL##*.}" = py ]; then
-            ESPTOOL_CMD="python3 $ESPTOOL"
-          else
-            ESPTOOL_CMD="$ESPTOOL"
-          fi
           if [ "${ESPTOOL##*.}" = py ]; then
             if ! python3 "$ESPTOOL" --chip esp32 merge-bin -o "$MERGED" --flash-mode dio --flash-size 4MB "$@"; then
               python3 "$ESPTOOL" --chip esp32 merge_bin -o "$MERGED" --flash_mode dio --flash_size 4MB "$@"
@@ -123,4 +123,3 @@ jobs:
           name: AkarSiaga-firmware-bin
           path: build_fw/
           retention-days: 30
-          
