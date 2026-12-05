@@ -21,7 +21,7 @@
 #define PIN_LED    2
 #define PIN_BTN    13   // push button ke GND
 #define MAX_PUMP_MS 60000UL
-#define FW_VER "5.1"
+#define FW_VER "5.2"
 
 enum { NET_AP = 1, NET_STA = 2 };
 struct Sched { uint8_t en, h, m, dur, days; };   // days: bit0=Minggu ... bit6=Sabtu
