@@ -35,7 +35,7 @@
 #define PIN_BTN        13  // Push button ke GND
 
 #define MAX_PUMP_MS 60000UL
-#define FW_VER "5.4"
+#define FW_VER "5.2"
 
 enum { NET_AP = 1, NET_STA = 2 };
 
