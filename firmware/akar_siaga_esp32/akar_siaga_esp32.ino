@@ -35,7 +35,7 @@
 #define PIN_BTN        13  // Push button ke GND
 
 #define MAX_PUMP_MS 60000UL
-#define FW_VER "5.3"
+#define FW_VER "5.4"
 
 enum { NET_AP = 1, NET_STA = 2 };
 
@@ -66,9 +66,9 @@ bool pumpOn = false;
 bool sensorOk = true;
 bool hasRun = false;
 
-int minSoil = 55;
+int minSoil = 33;
 int runSec = 5;
-int waitSec = 60;
+int waitSec = 180;
 int rawDry = 3000;
 int rawWet = 1300;
 
