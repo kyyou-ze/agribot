@@ -507,4 +507,60 @@ void button() {
       unsigned long d = millis() - t0;
       if (calActive()) {                          // singkat = kering, tahan = basah
         if (d >= 3000) { calUntil = 0; beepRaw(3, 200); }   // tahan lama = keluar
-       
+        else kalibrasi(d >= 800);
+      }
+      else if (d < 800) { clicks++; tUp = millis(); }
+      else {
+        clicks = 0;
+        if (d < 3000) { setPump(!pumpOn, (unsigned long)manRun * 1000UL); beepRaw(1, 200); }
+        else { prefs.putInt("net", netMode == NET_AP ? NET_STA : NET_AP); beepRaw(3, 80); restartAt = millis() + 300; }
+      }
+    }
+  }
+  if (clicks > 0 && state == HIGH && raw == HIGH && millis() - tUp > 500) { klik(clicks); clicks = 0; }
+}
+
+void setup() {
+  // Set HIGH terlebih dahulu SEBELUM pinMode untuk mencegah relay/buzzer menyala saat ESP32 booting
+  digitalWrite(PIN_RELAY, HIGH);
+  digitalWrite(PIN_BUZZER, HIGH);
+  digitalWrite(PIN_LED_M, LOW);
+  digitalWrite(PIN_LED_B, LOW);
+
+  pinMode(PIN_RELAY, OUTPUT); 
+  pinMode(PIN_BUZZER, OUTPUT); 
+  pinMode(PIN_LED_M, OUTPUT);
+  pinMode(PIN_LED_B, OUTPUT);
+  pinMode(PIN_LED_BASAH, OUTPUT);
+  pinMode(PIN_LED_KERING, OUTPUT);
+  
+  pinMode(PIN_FLOAT, INPUT_PULLUP); 
+  pinMode(PIN_BTN, INPUT_PULLUP);
+  
+  analogReadResolution(12);
+  analogSetPinAttenuation(PIN_SOIL, ADC_11db);
+  loadCfg();
+  
+  dht = new DHT(PIN_DHT, dhtType);
+  dht->begin();
+  
+  char nm[24];
+  snprintf(nm, sizeof(nm), "AkarSiaga-%04X", (uint16_t)(ESP.getEfuseMac() >> 32));
+  apSsid = String(nm);
+
+  if (netMode == NET_STA) startSta(); else startAp();
+  xTaskCreatePinnedToCore(cloudTask, "cloud", 12288, NULL, 1, NULL, 0);
+
+  readSensors();
+  beepRaw(activeNet, 80);
+}
+
+void loop() {
+  button(); control(); alarms(); soilLeds(); checkSched();
+  if (millis() - lastSense >= 2000) { lastSense = millis(); readSensors(); }
+  if (activeNet == NET_STA && WiFi.status() != WL_CONNECTED && millis() - lastWifiTry > 30000) { lastWifiTry = millis(); WiFi.reconnect(); }
+  server.handleClient();
+  udpLoop();
+  if (restartAt && millis() > restartAt) ESP.restart();
+  delay(20);
+}
