@@ -1,0 +1,40 @@
+name: Usulan fitur
+description: Usulkan fitur atau perbaikan untuk Akar Siaga
+title: "[Fitur] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: masalah
+    attributes:
+      label: Masalah yang ingin diselesaikan
+      description: Jelaskan kebutuhan atau kendala yang kamu alami.
+    validations:
+      required: true
+  - type: textarea
+    id: solusi
+    attributes:
+      label: Usulan solusi
+      description: Bagaimana fitur ini sebaiknya bekerja?
+    validations:
+      required: true
+  - type: dropdown
+    id: bagian
+    attributes:
+      label: Bagian terkait
+      options:
+        - Firmware ESP32
+        - Server
+        - Aplikasi Android
+        - Dokumentasi
+        - Lainnya
+  - type: textarea
+    id: alternatif
+    attributes:
+      label: Alternatif yang sudah dipertimbangkan
+  - type: checkboxes
+    id: konfirmasi
+    attributes:
+      label: Konfirmasi
+      options:
+        - label: Saya sudah memeriksa issue dan roadmap yang ada.
+          required: true

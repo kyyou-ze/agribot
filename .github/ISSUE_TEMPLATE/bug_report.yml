@@ -1,0 +1,59 @@
+name: Laporan bug
+description: Laporkan masalah pada firmware, server, atau aplikasi
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Terima kasih sudah melapor. **Jangan menempel token, kunci API, atau data pribadi.**
+        Untuk celah keamanan, gunakan [SECURITY.md](https://github.com/kyyou-ze/Akar-Siaga/blob/main/SECURITY.md), bukan issue publik.
+  - type: dropdown
+    id: bagian
+    attributes:
+      label: Bagian yang bermasalah
+      options:
+        - Firmware ESP32
+        - Server
+        - Aplikasi Android
+        - Workflow / CI
+        - Dokumentasi
+    validations:
+      required: true
+  - type: textarea
+    id: deskripsi
+    attributes:
+      label: Deskripsi masalah
+      description: Apa yang terjadi dan apa yang seharusnya terjadi?
+    validations:
+      required: true
+  - type: textarea
+    id: langkah
+    attributes:
+      label: Langkah reproduksi
+      placeholder: |
+        1. Buka ...
+        2. Tekan ...
+        3. Terjadi ...
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log / screenshot
+      description: Tempel log yang relevan. Hapus dulu kunci dan data pribadi.
+      render: shell
+  - type: input
+    id: versi
+    attributes:
+      label: Versi
+      description: Versi aplikasi, firmware, atau server (mis. app 6.0.0, FW 5.2, server 3.1.0)
+  - type: checkboxes
+    id: konfirmasi
+    attributes:
+      label: Konfirmasi
+      options:
+        - label: Saya sudah memeriksa issue yang ada dan dokumentasi di docs/.
+          required: true
+        - label: Laporan ini tidak berisi token, kunci API, atau data pribadi.
+          required: true

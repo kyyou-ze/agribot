@@ -7,6 +7,20 @@ google-services.json
 *.keystore
 # Build
 build_app/
+build/
+build_fw/
 node_modules/
+.dart_tool/
+.flutter-plugins
+*.apk
 __pycache__/
 *.pyc
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+*.log
+*.tmp

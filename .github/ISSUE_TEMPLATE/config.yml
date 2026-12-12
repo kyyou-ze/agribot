@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Dokumentasi
+    url: https://github.com/kyyou-ze/Akar-Siaga/tree/main/docs
+    about: Panduan arsitektur, protokol, pengembangan, dan troubleshooting
+  - name: Laporan keamanan
+    url: https://github.com/kyyou-ze/Akar-Siaga/security/advisories/new
+    about: Laporkan celah keamanan secara privat

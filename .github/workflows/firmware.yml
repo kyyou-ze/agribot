@@ -3,9 +3,9 @@ name: Build Firmware ESP32
 on:
   push:
     branches: [main]
-    paths: ['firmware/**', '.github/workflows/build-firmware.yml']
+    paths: ['firmware/**', '.github/workflows/firmware.yml']
   pull_request:
-    paths: ['firmware/**', '.github/workflows/build-firmware.yml']
+    paths: ['firmware/**', '.github/workflows/firmware.yml']
   workflow_dispatch:
     inputs:
       fqbn:
@@ -35,7 +35,7 @@ jobs:
           path: |
             ~/.arduino15
             ~/Arduino/libraries
-          key: arduino-esp32-${{ runner.os }}-${{ hashFiles('.github/workflows/build-firmware.yml') }}
+          key: arduino-esp32-${{ runner.os }}-${{ hashFiles('.github/workflows/firmware.yml') }}
 
       - name: Konfigurasi core ESP32 & library
         run: |
